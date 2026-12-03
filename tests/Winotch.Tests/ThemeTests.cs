@@ -123,7 +123,7 @@ public class ThemeTests
         {
             Appearance = new AppearanceSettings { Accent = AccentMode.FollowOs },
         });
-        Assert.Equal(Col.Rgba(0x50, 0xD6, 0xFF), theme.Accent);
+        Assert.Equal(Brand.Accent, theme.Accent);
     }
 
     [Fact]
@@ -142,13 +142,13 @@ public class ThemeTests
     {
         var service = Service(Os());
         var dark = service.Refresh(new WinotchSettings());
-        Assert.Equal(new Col(0x50, 0xD6, 0xFF), dark.Accent);
+        Assert.Equal(Brand.Accent, dark.Accent);
 
         var light = service.Refresh(new WinotchSettings
         {
             Appearance = new AppearanceSettings { Theme = ThemeMode.Light },
         });
-        Assert.Equal(new Col(0x00, 0x78, 0xD4), light.Accent);
+        Assert.Equal(new Col(0x1B, 0x17, 0x12), light.Accent);
     }
 
     [Theory]

@@ -131,7 +131,7 @@ Architecture inspiration: [DynamicWin](https://github.com/FlorianButz/DynamicWin
 
 Winotch itself is source-available under the [PolyForm Strict License 1.0.0](LICENSE). You're free to read it, build it, and use it for any noncommercial purpose — personal use, study, hobby projects, or at a charity, school, public research body, or government institution. You may not use it commercially, redistribute it, or publish modified or derived versions. It isn't OSI open source, so it isn't meant for package managers or the Microsoft Store.
 
-## Release notes (v5.2.1)
+## Release notes (v5.2.2)
 
 - **Ink and paper, not neon:** the accent is a warm paper (`#E8DFCE`) on near-black ink (`#14120F`), and the light theme is the same paper stock with dark type. Colour now appears only where it means something — mic, camera, call, charging, low battery — instead of decorating switches, badges and sliders. The old electric cyan and the blue bloom under the pill are gone.
 - **The ten skins are washes, not rainbows:** Dusk, Tide, Haze, Rose, Slate, Sand, Sage, Plum, Ink and Moss, all at low strength. They tint the body without fighting the text; muted type was lifted until it clears 4.5:1 on the warmest tint.
@@ -139,7 +139,7 @@ Winotch itself is source-available under the [PolyForm Strict License 1.0.0](LIC
 - **A mark, and a notch:** the tray icon and the Settings rail mark are the same drawing, a paper tile with an ink capsule and a real notch cut out of it. First-run uses the same face as Settings instead of uppercase monospace kickers.
 - **Interaction pass:** menus scale from the pointer (130 ms) instead of appearing finished; rows and chips compress on press and release over 120 ms; the panel closes faster than it opens; toasts leave faster than they arrive; the LED tooltip is reachable again and sits beside the capsule; display type gets optical tracking.
 - **Changed behaviour:** a call shows green whether or not the mic is hot (it was blue for call + mic and purple for call + mic + camera). Settings remembers the section and scroll position you left, and fades its scroll edge.
-- **Housekeeping:** version is now 5.2.1. No settings migrate — the change is surface, motion, layout and copy only.
+- **Housekeeping:** version is now 5.2.2. No settings migrate — the change is surface, motion, layout and copy only. (5.2.2 corrects two test expectations that still asserted the old cyan default; the app is identical to 5.2.1.)
 
 ## Previous release notes (v5.2.0)
 
