@@ -1,0 +1,842 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Winotch — Classic</title>
+<style>
+  html, body { margin: 0; padding: 0; background: #0b0a09; overflow: hidden; }
+  /* the preview host injects its own badge into <html>; it is not part of the art */
+  html > div { display: none !important; }
+  canvas { display: block; width: 1080px; height: 680px; }
+</style>
+</head>
+<body>
+<canvas id="stage" width="2160" height="1360"></canvas>
+<script>
+/*  Winotch Classic preview — a simulation, not a capture of the Windows app.
+    Every colour, radius, size and gradient stop below is transcribed from the
+    shipped source: Brand.cs, ShellTheme.Dark/Light (ThemeService.cs),
+    GlassPalette (GlossyGlass.cs), GradientSkin.Stops (Models.cs), IslandDesign,
+    PillRow and the draw code in IslandShell.cs. Card bodies are representative
+    arrangements of the real widgets; the chrome, palette, geometry and type
+    scale are shipped values. The settings sheet follows the Appearance row
+    order in SettingsWindow.xaml, with controls simplified to combos and
+    segments. Typography is the closest macOS stand-in for Aptos, so letterforms
+    are not pixel-identical.                                                   */
+
+const W = 1080, H = 680, DPR = 2;
+const canvas = document.getElementById('stage');
+const ctx = canvas.getContext('2d');
+const params = new URLSearchParams(location.search);
+const scene = params.get('scene') || 'collapsed';
+
+const UI = '"Avenir Next", "Helvetica Neue", system-ui, sans-serif';
+const MONO = '"SF Mono", "Menlo", ui-monospace, monospace';
+
+const DARK = {
+  light: false,
+  ink: '#14120F', panelTop: '#1B1814', panelBottom: '#141110',
+  text: '#F4EFE6', muted: '#BDB5A8', accent: '#E8DFCE',
+  card: '#221E19', cardHover: '#2B261F', stroke: '#3B342B',
+  ok: '#7FA882', warn: '#D2A05F', danger: '#D4766A',
+};
+const LIGHT = {
+  light: true,
+  ink: '#1B1712', panelTop: '#F7F3EA', panelBottom: '#EDE7DB',
+  text: '#1B1712', muted: '#6C6458', accent: '#1B1712',
+  card: '#FFFDF8', cardHover: '#F1EBDF', stroke: '#D5CCBC',
+  ok: '#3F7350', warn: '#8A5F20', danger: '#A6453A',
+};
+// GlassPalette.Dark — GlossyGlass.cs
+const GLASS = {
+  top: '#1E1A15', mid: '#17130F', bottom: '#241D16',
+  // GlassPalette.Dark.WithAccent(paper) — glow 25%, rim 35% toward the accent
+  glow: '#DCCCB2', edge: '#FFFFFF', rim: '#E5DBC8',
+  cardTop: '#26211B', cardBottom: '#1E1A15', cardStroke: '#F4EFE6',
+};
+// GradientSkin.Stops — Models.cs (r, g, b, alpha)
+// [label, stops, persisted id] — ids are stable in Models.cs; labels are the brand names.
+const SKINS = [
+  ['Dusk',   [[198,118,92,.36],[150,86,102,.21],[110,88,120,.27]], 'sunset'],
+  ['Tide',   [[96,124,150,.36],[64,84,104,.21],[84,104,110,.27]], 'ocean'],
+  ['Haze',   [[104,134,126,.36],[72,92,112,.21],[120,108,138,.27]], 'aurora'],
+  ['Rose',   [[168,110,120,.36],[124,96,124,.21],[96,96,124,.27]], 'candy'],
+  ['Slate',  [[140,134,124,.38],[100,96,90,.23],[76,73,68,.29]], 'graphite'],
+  ['Sand',   [[184,150,110,.36],[150,112,88,.21],[122,98,92,.27]], 'peach'],
+  ['Sage',   [[122,146,124,.36],[88,112,102,.21],[80,100,96,.27]], 'mint'],
+  ['Plum',   [[128,104,140,.36],[102,84,112,.21],[84,76,102,.27]], 'berry'],
+  ['Ink',    [[78,84,96,.40],[52,56,66,.24],[64,60,54,.29]], 'midnight'],
+  ['Moss',   [[96,116,88,.36],[72,92,72,.21],[60,78,66,.27]], 'forest'],
+];
+
+const images = {};
+function loadImage(key, src) {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => { images[key] = img; resolve(); };
+    img.onerror = () => resolve();
+    img.src = src;
+  });
+}
+
+/* ── primitives ─────────────────────────────────────────────────────────── */
+function rgba(hex, a) {
+  const h = hex.replace('#', '');
+  const n = parseInt(h.length === 3 ? h.split('').map(c => c + c).join('') : h, 16);
+  return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
+}
+function pathRR(x, y, w, h, r) {
+  const p = new Path2D();
+  const rr = Math.max(0, Math.min(r, Math.min(w, h) / 2));
+  p.moveTo(x + rr, y);
+  p.arcTo(x + w, y, x + w, y + h, rr);
+  p.arcTo(x + w, y + h, x, y + h, rr);
+  p.arcTo(x, y + h, x, y, rr);
+  p.arcTo(x, y, x + w, y, rr);
+  p.closePath();
+  return p;
+}
+function fillRR(x, y, w, h, r, fill) {
+  ctx.fillStyle = fill;
+  ctx.fill(pathRR(x, y, w, h, r));
+}
+function strokeRR(x, y, w, h, r, color, lw = 1) {
+  ctx.strokeStyle = color;
+  ctx.lineWidth = lw;
+  ctx.stroke(pathRR(x, y, w, h, r));
+}
+function font(size, weight = '400', mono = false) {
+  ctx.font = `${weight} ${size}px ${mono ? MONO : UI}`;
+}
+function measure(str, size, weight = '400', mono = false) {
+  font(size, weight, mono);
+  return ctx.measureText(str).width;
+}
+function fitText(str, maxW, size, weight = '400', mono = false) {
+  if (!maxW || measure(str, size, weight, mono) <= maxW) return str;
+  let lo = 0, hi = str.length;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (measure(str.slice(0, mid) + '…', size, weight, mono) <= maxW) lo = mid; else hi = mid - 1;
+  }
+  return str.slice(0, lo).trimEnd() + '…';
+}
+function label(str, x, y, size, color, opt = {}) {
+  const { weight = '400', mono = false, align = 'left', alpha = 1, letter = 0, maxW = 0 } = opt;
+  str = fitText(str, maxW, size, weight, mono);
+  ctx.save();
+  font(size, weight, mono);
+  ctx.fillStyle = rgba(color, alpha);
+  ctx.textAlign = align;
+  ctx.textBaseline = 'alphabetic';
+  if ('letterSpacing' in ctx) ctx.letterSpacing = `${letter}px`;
+  ctx.fillText(str, x, y);
+  ctx.restore();
+}
+function centerLabel(str, x, cy, size, color, opt = {}) {
+  ctx.save();
+  font(size, opt.weight || '400', opt.mono || false);
+  ctx.fillStyle = rgba(color, opt.alpha ?? 1);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  if ('letterSpacing' in ctx) ctx.letterSpacing = `${opt.letter || 0}px`;
+  ctx.fillText(str, x, cy);
+  ctx.restore();
+}
+function bolt(cx, cy, h, color) {
+  ctx.beginPath();
+  ctx.moveTo(cx + h * .10, cy - h * .50);
+  ctx.lineTo(cx - h * .30, cy + h * .06);
+  ctx.lineTo(cx - h * .03, cy + h * .06);
+  ctx.lineTo(cx - h * .12, cy + h * .50);
+  ctx.lineTo(cx + h * .30, cy - h * .09);
+  ctx.lineTo(cx + h * .03, cy - h * .09);
+  ctx.closePath();
+  ctx.fillStyle = color;
+  ctx.fill();
+}
+
+function levelBar(x, y, w, h, fill01, trackColor, trackAlpha, fillColor, fillAlpha) {
+  const r = h / 2;
+  if (trackAlpha > 0.01) fillRR(x, y, w, h, r, rgba(trackColor, trackAlpha));
+  if (fill01 <= 0.001) return;
+  const filled = Math.max(h, w * Math.min(1, fill01));
+  fillRR(x, y, Math.min(w, filled), h, r, rgba(fillColor, fillAlpha));
+}
+
+let grainPattern = null;
+function makeGrain() {
+  const g = document.createElement('canvas');
+  g.width = g.height = 96;
+  const gc = g.getContext('2d');
+  const data = gc.createImageData(96, 96);
+  for (let i = 0; i < data.data.length; i += 4) {
+    const v = 120 + Math.random() * 135;
+    data.data[i] = data.data[i + 1] = data.data[i + 2] = v;
+    data.data[i + 3] = Math.random() * 20;
+  }
+  gc.putImageData(data, 0, 0);
+  grainPattern = ctx.createPattern(g, 'repeat');
+}
+
+function wallpaper(key, dark) {
+  const img = images[key];
+  ctx.fillStyle = dark ? '#14120F' : '#E9E2D4';
+  ctx.fillRect(0, 0, W, H);
+  if (img) {
+    const s = Math.max(W / img.width, H / img.height);
+    const dw = img.width * s, dh = img.height * s;
+    ctx.drawImage(img, (W - dw) / 2, (H - dh) / 2, dw, dh);
+  }
+  // A soft vignette so the island always has a quiet field behind it.
+  const g = ctx.createRadialGradient(W * .5, H * .22, 40, W * .5, H * .45, H * .95);
+  g.addColorStop(0, dark ? 'rgba(0,0,0,0)' : 'rgba(255,252,246,0)');
+  g.addColorStop(1, dark ? 'rgba(0,0,0,0.55)' : 'rgba(90,74,52,0.18)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, W, H);
+  if (!dark) {
+    ctx.fillStyle = 'rgba(255,250,240,0.18)';
+    ctx.fillRect(0, 0, W, H);
+  }
+  if (grainPattern) {
+    ctx.save();
+    ctx.globalAlpha = dark ? 0.10 : 0.07;
+    ctx.fillStyle = grainPattern;
+    ctx.fillRect(0, 0, W, H);
+    ctx.restore();
+  }
+}
+
+/* ── island chrome ──────────────────────────────────────────────────────── */
+function classicBody(x, y, w, h, r, t) {
+  ctx.save();
+  ctx.shadowColor = 'rgba(0,0,0,0.78)';
+  ctx.shadowBlur = 15;
+  ctx.shadowOffsetY = 3;
+  fillRR(x, y, w, h, r, t.ink);
+  ctx.restore();
+  if (t.light) {
+    const g = ctx.createLinearGradient(0, y, 0, y + h);
+    g.addColorStop(0, t.panelTop);
+    g.addColorStop(1, t.panelBottom);
+    fillRR(x, y, w, h, r, g);
+  }
+}
+
+function glassBody(x, y, w, h, r, gradient) {
+  ctx.save();
+  ctx.shadowColor = 'rgba(0,0,0,0.82)';
+  ctx.shadowBlur = 26;
+  ctx.shadowOffsetY = 8;
+  fillRR(x, y, w, h, r, GLASS.mid);
+  ctx.restore();
+
+  ctx.save();
+  ctx.clip(pathRR(x, y, w, h, r));
+  const g = ctx.createLinearGradient(0, y, 0, y + h);
+  g.addColorStop(0, GLASS.top); g.addColorStop(.55, GLASS.mid); g.addColorStop(1, GLASS.bottom);
+  ctx.fillStyle = g; ctx.fillRect(x, y, w, h);
+
+  // specular pooled low
+  const glow = ctx.createRadialGradient(x + w / 2, y + h * .94, 2, x + w / 2, y + h * .94, w * .55);
+  glow.addColorStop(0, rgba(GLASS.glow, .13));
+  glow.addColorStop(1, rgba(GLASS.glow, 0));
+  ctx.fillStyle = glow; ctx.fillRect(x, y, w, h);
+
+  // top reflection
+  const sheen = ctx.createLinearGradient(0, y, 0, y + h * .32);
+  sheen.addColorStop(0, 'rgba(255,255,255,0.075)');
+  sheen.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = sheen; ctx.fillRect(x, y, w, h);
+
+  if (gradient) {
+    const wg = ctx.createLinearGradient(x, y, x + w, y + h);
+    gradient.forEach(([r0, g0, b0, a], i) => {
+      wg.addColorStop(i / (gradient.length - 1), `rgba(${r0},${g0},${b0},${a})`);
+    });
+    ctx.fillStyle = wg; ctx.fillRect(x, y, w, h);
+  }
+  ctx.restore();
+
+  // rim: bright top, warm bottom; then bright ends; then inner hairline
+  const rim = ctx.createLinearGradient(0, y, 0, y + h);
+  rim.addColorStop(0, rgba(GLASS.edge, .55));
+  rim.addColorStop(.60, rgba(GLASS.edge, .16));
+  rim.addColorStop(1, rgba(GLASS.rim, .60));
+  ctx.strokeStyle = rim; ctx.lineWidth = Math.min(2.4, Math.max(1.2, h * .015));
+  ctx.stroke(pathRR(x, y, w, h, r));
+
+  const ends = ctx.createLinearGradient(x, 0, x + w, 0);
+  ends.addColorStop(0, rgba(GLASS.edge, .34));
+  ends.addColorStop(.5, rgba(GLASS.edge, 0));
+  ends.addColorStop(1, rgba(GLASS.edge, .34));
+  ctx.strokeStyle = ends; ctx.lineWidth = Math.min(2.16, Math.max(1, h * .0135));
+  ctx.stroke(pathRR(x, y, w, h, r));
+
+  strokeRR(x + 2.1, y + 2.1, w - 4.2, h - 4.2, r - 2.1, rgba(GLASS.edge, .10), 1);
+}
+
+function floatingSurface(x, y, w, h, r, t, alpha = 1, lift = 1) {
+  const sigma = Math.max(5, h * .16) * lift;
+  ctx.save();
+  ctx.shadowColor = `rgba(0,0,0,${.65 * alpha})`;
+  ctx.shadowBlur = sigma;
+  ctx.shadowOffsetY = sigma * .30;
+  fillRR(x, y, w, h, r, rgba(t.card, alpha));
+  ctx.restore();
+
+  ctx.save();
+  ctx.clip(pathRR(x, y, w, h, r));
+  const sheen = ctx.createLinearGradient(0, y, 0, y + h * .55);
+  sheen.addColorStop(0, rgba(t.text, .10 * alpha));
+  sheen.addColorStop(1, rgba(t.text, 0));
+  ctx.fillStyle = sheen; ctx.fillRect(x, y, w, h);
+  ctx.restore();
+
+  const edge = ctx.createLinearGradient(0, y, 0, y + h);
+  edge.addColorStop(0, rgba(t.text, .20 * alpha));
+  edge.addColorStop(1, rgba(t.text, .05 * alpha));
+  ctx.strokeStyle = edge; ctx.lineWidth = 1;
+  ctx.stroke(pathRR(x, y, w, h, r));
+}
+
+/* ── pill ───────────────────────────────────────────────────────────────── */
+function drawPill(t, opt = {}) {
+  const glass = !!opt.glass, gradient = opt.gradient || null;
+  const clock = opt.clock || '09:41';
+  const readout = opt.readout ?? '14°';
+  const clockW = measure(clock, 15, '600');
+  const readoutW = 20 + measure(readout, 10.5, '400', true);
+  const content = 10 + clockW + (readout ? 8 + readoutW : 0);
+  const w = opt.w || Math.max(150, content + 28);
+  const h = 44;
+  const x = opt.x ?? (W - w) / 2;
+  const y = opt.y ?? 10;
+  const r = h / 2;
+
+  if (glass) glassBody(x, y, w, h, r, gradient);
+  else classicBody(x, y, w, h, r, t);
+
+  const rowStart = x + (w - content) / 2;
+  const cy = y + h / 2;
+  // LED — idle is the paper accent, not green.
+  ctx.beginPath();
+  ctx.arc(rowStart + 5, cy, 3.4, 0, Math.PI * 2);
+  ctx.fillStyle = rgba(t.accent, 1);
+  ctx.fill();
+
+  let tx = rowStart + 10 + 8;
+  label(clock, tx, cy + 5.4, 15, t.text, { weight: '600', letter: -0.25 });
+  if (readout) {
+    tx += clockW + 8;
+    label(readout, tx + 11, cy + 3.6, 10.5, t.muted, { mono: true });
+  }
+  return { x, y, w, h, cy };
+}
+
+/* ── panel ──────────────────────────────────────────────────────────────── */
+function cardBase(x, y, w, h, t, glass) {
+  if (!glass) {
+    fillRR(x, y, w, h, 13, t.card);
+    strokeRR(x, y, w, h, 13, rgba(t.stroke, .36), 1);
+  } else {
+    const g = ctx.createLinearGradient(0, y, 0, y + h);
+    g.addColorStop(0, rgba(GLASS.cardTop, .9));
+    g.addColorStop(1, rgba(GLASS.cardBottom, .9));
+    fillRR(x, y, w, h, 13, g);
+    const s = ctx.createLinearGradient(0, y, 0, y + h);
+    s.addColorStop(0, rgba(GLASS.cardStroke, .30));
+    s.addColorStop(1, rgba(GLASS.cardStroke, .09));
+    ctx.strokeStyle = s; ctx.lineWidth = 1;
+    ctx.stroke(pathRR(x, y, w, h, 13));
+    ctx.strokeStyle = rgba(GLASS.cardStroke, .40); ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.moveTo(x + 13, y + .6); ctx.lineTo(x + w - 13, y + .6); ctx.stroke();
+  }
+}
+
+function drawGear(cx, cy, s, color) {
+  const teeth = 8, ro = s, ri = s * .74, half = Math.PI / teeth * .52;
+  const at = (r, a) => [cx + Math.cos(a) * r, cy + Math.sin(a) * r];
+  ctx.beginPath();
+  for (let i = 0; i < teeth; i++) {
+    const a = i * 2 * Math.PI / teeth, a0 = a - half, a1 = a + half;
+    let q = at(ri, a0);
+    if (i === 0) ctx.moveTo(q[0], q[1]); else ctx.lineTo(q[0], q[1]);
+    q = at(ro, a0); ctx.lineTo(q[0], q[1]);
+    q = at(ro, a1); ctx.lineTo(q[0], q[1]);
+    q = at(ri, a1); ctx.lineTo(q[0], q[1]);
+    ctx.arc(cx, cy, ri, a1, (i + 1) * 2 * Math.PI / teeth - half, false);
+  }
+  ctx.closePath();
+  ctx.arc(cx, cy, s * .30, 0, Math.PI * 2, true);
+  ctx.fillStyle = color;
+  ctx.fill('evenodd');
+}
+
+function cardIcons(x, y, w, t, alpha) {
+  const cy = y + 18;
+  const stroke = rgba(t.text, .42 * alpha);
+  ctx.strokeStyle = stroke; ctx.lineWidth = 1.2; ctx.lineCap = 'round';
+  const right = x + w;
+  // up, down, gear, close — the order the app draws them
+  [[right - 104, 'up'], [right - 76, 'down'], [right - 48, 'gear'], [right - 20, 'close']].forEach(([cx, kind]) => {
+    const s = 3.6;
+    ctx.beginPath();
+    if (kind === 'up') { ctx.moveTo(cx - s, cy + 2); ctx.lineTo(cx, cy - 2.4); ctx.lineTo(cx + s, cy + 2); }
+    if (kind === 'down') { ctx.moveTo(cx - s, cy - 2); ctx.lineTo(cx, cy + 2.4); ctx.lineTo(cx + s, cy - 2); }
+    if (kind === 'close') { ctx.moveTo(cx - s, cy - s); ctx.lineTo(cx + s, cy + s); ctx.moveTo(cx + s, cy - s); ctx.lineTo(cx - s, cy + s); }
+    ctx.stroke();
+    if (kind === 'gear') drawGear(cx, cy, 5.4, rgba(t.text, .42 * alpha));
+  });
+}
+
+function drawMediaCard(x, y, w, h, t, glass) {
+  cardBase(x, y, w, h, t, glass);
+  label('NOW PLAYING', x + 22, y + 18, 8.5, t.muted, { mono: true, letter: .5, maxW: 230 });
+  cardIcons(x, y, w, t, glass ? .9 : .42);
+
+  const artX = x + 18, artY = y + 34, art = 56;
+  const ag = ctx.createLinearGradient(artX, artY, artX + art, artY + art);
+  ag.addColorStop(0, '#7A644C'); ag.addColorStop(.55, '#4A3B2C'); ag.addColorStop(1, '#2A211A');
+  fillRR(artX, artY, art, art, 10, ag);
+  ctx.save(); ctx.clip(pathRR(artX, artY, art, art, 10));
+  ctx.strokeStyle = 'rgba(244,239,230,0.20)'; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.arc(artX + art / 2, artY + art / 2, 17, 0, Math.PI * 2); ctx.stroke();
+  ctx.beginPath(); ctx.arc(artX + art / 2, artY + art / 2, 8, 0, Math.PI * 2); ctx.stroke();
+  ctx.fillStyle = 'rgba(244,239,230,0.75)';
+  ctx.beginPath(); ctx.arc(artX + art / 2, artY + art / 2, 2.4, 0, Math.PI * 2); ctx.fill();
+  const shine = ctx.createLinearGradient(artX, artY, artX + art, artY + art);
+  shine.addColorStop(0, 'rgba(255,255,255,0.12)'); shine.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = shine; ctx.fillRect(artX, artY, art, art);
+  ctx.restore();
+
+  const tx = artX + art + 12;
+  label('Weightless', tx, y + 50, 12.5, t.text, { weight: '600' });
+  label('Marconi Union', tx, y + 66, 10.5, t.muted);
+  // pause glyph, quiet
+  ctx.strokeStyle = rgba(t.text, .55); ctx.lineWidth = 1.4; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(x + w - 26, y + 42); ctx.lineTo(x + w - 26, y + 52);
+  ctx.moveTo(x + w - 20, y + 42); ctx.lineTo(x + w - 20, y + 52); ctx.stroke();
+
+  const barX = tx, barW = x + w - 18 - tx;
+  levelBar(barX, y + 84, barW, 3, 0.14, t.text, .12, t.text, .34);
+  ctx.beginPath(); ctx.arc(barX + barW * 0.14, y + 85.5, 3.4, 0, Math.PI * 2);
+  ctx.fillStyle = t.text; ctx.fill();
+  label('1:12', barX, y + 102, 9, t.muted, { mono: true });
+  label('8:13', barX + barW, y + 102, 9, t.muted, { mono: true, align: 'right' });
+}
+
+function drawWeatherCard(x, y, w, h, t, glass) {
+  cardBase(x, y, w, h, t, glass);
+  label('WEATHER', x + 22, y + 18, 8.5, t.muted, { mono: true, letter: .5, maxW: 230 });
+  cardIcons(x, y, w, t, glass ? .9 : .42);
+
+  label('14°', x + 20, y + 76, 32, t.text, { weight: '600', letter: -0.8 });
+  label('Partly cloudy', x + 22, y + 96, 11, t.muted);
+  label('London · H 16°  L 9°', x + 22, y + 116, 9.5, t.muted, { mono: true, alpha: .9 });
+
+  const cx = x + w - 54, cy = y + 62;
+  ctx.save();
+  const sun = ctx.createRadialGradient(cx - 6, cy - 8, 2, cx - 6, cy - 8, 18);
+  sun.addColorStop(0, rgba(t.warn, .85)); sun.addColorStop(1, rgba(t.warn, 0));
+  ctx.fillStyle = sun; ctx.beginPath(); ctx.arc(cx - 6, cy - 8, 17, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = rgba(t.warn, .9);
+  ctx.beginPath(); ctx.arc(cx - 6, cy - 8, 8, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = rgba(t.text, t.light ? .72 : .58);
+  ctx.beginPath();
+  ctx.arc(cx, cy + 4, 10, Math.PI * .5, Math.PI * 1.5);
+  ctx.arc(cx + 10, cy - 1, 7, Math.PI, Math.PI * 1.85);
+  ctx.arc(cx + 20, cy + 4, 9, Math.PI * 1.5, Math.PI * .5);
+  ctx.closePath(); ctx.fill();
+  ctx.restore();
+}
+
+function drawFocusCard(x, y, w, h, t, glass) {
+  cardBase(x, y, w, h, t, glass);
+  label('FOCUS', x + 22, y + 18, 8.5, t.muted, { mono: true, letter: .5, maxW: 230 });
+  cardIcons(x, y, w, t, glass ? .9 : .42);
+
+  const cx = x + 72, cy = y + 96, r = 38;
+  ctx.strokeStyle = rgba(t.text, .12); ctx.lineWidth = 6;
+  ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.stroke();
+  ctx.strokeStyle = rgba(t.accent, .95); ctx.lineWidth = 6; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.arc(cx, cy, r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 1.86); ctx.stroke();
+  centerLabel('25:00', cx, cy + 1, 18, t.text, { weight: '600', letter: -.4 });
+
+  const tx = x + 128;
+  label('Work session', tx, y + 70, 12.5, t.text, { weight: '600' });
+  label('25 min · then 5 min break', tx, y + 88, 10.5, t.muted);
+
+  fillRR(tx, y + 106, 66, 28, 8, t.accent);
+  centerLabel('Start', tx + 33, y + 120.5, 11, t.light ? '#F7F3EA' : '#17130F', { weight: '600' });
+  fillRR(tx + 74, y + 106, 66, 28, 8, t.cardHover);
+  centerLabel('Reset', tx + 107, y + 120.5, 11, t.text, { weight: '600' });
+}
+
+function panelHeader(x, y, w, t) {
+  // TextKit.Draw takes a top-left y (baseline = y + ascent), and DrawCentered
+  // centers on y: date top +22, clock and icons centered +35, cards +66.
+  label('WED, 3 DEC', x + 14, y + 30, 10.5, t.muted, { mono: true, letter: .4 });
+  centerLabel('09:41', x + w / 2, y + 35, 21, t.text, { weight: '600', letter: -.5 });
+  const cy = y + 35, right = x + w;
+  [['plus', right - 80], ['gear', right - 52], ['close', right - 24]].forEach(([kind, cx]) => {
+    const s = 4.4;
+    ctx.strokeStyle = rgba(t.text, .78); ctx.lineWidth = 1.4; ctx.lineCap = 'round';
+    ctx.beginPath();
+    if (kind === 'plus') { ctx.moveTo(cx - s, cy); ctx.lineTo(cx + s, cy); ctx.moveTo(cx, cy - s); ctx.lineTo(cx, cy + s); }
+    if (kind === 'close') { ctx.moveTo(cx - s, cy - s); ctx.lineTo(cx + s, cy + s); ctx.moveTo(cx + s, cy - s); ctx.lineTo(cx - s, cy + s); }
+    ctx.stroke();
+    if (kind === 'gear') drawGear(cx, cy, 6.4, rgba(t.text, .78));
+  });
+}
+
+function drawPanel(t, opt = {}) {
+  const glass = !!opt.glass, gradient = opt.gradient || null;
+  const w = 398, h = 506;
+  const x = (W - w) / 2, y = opt.y ?? 12, r = 32;
+
+  if (glass) glassBody(x, y, w, h, r, gradient);
+  else classicBody(x, y, w, h, r, t);
+
+  panelHeader(x, y, w, t);
+  const left = x + 14, cw = w - 28;
+  let cy = y + 66;
+  drawMediaCard(left, cy, cw, 112, t, glass); cy += 112 + 12;
+  drawWeatherCard(left, cy, cw, 124, t, glass); cy += 124 + 12;
+  drawFocusCard(left, cy, cw, 172, t, glass);
+  return { x, y, w, h };
+}
+
+/* ── floating surfaces ──────────────────────────────────────────────────── */
+function drawTooltip(pill, t) {
+  const text = 'Idle';
+  const w = measure(text, 10.5, '600') + 22, h = 24;
+  let x = pill.x - w - 8;
+  let y = pill.cy - h / 2;
+  if (x < 4) { x = pill.x + (pill.w - w) / 2; y = pill.y + pill.h + 8; }
+  floatingSurface(x, y, w, h, 11, t, 1, .55);
+  label(text, x + 11, y + 15.5, 10.5, t.text, { weight: '600' });
+}
+
+function drawMenu(t) {
+  const w = 168, rows = ['Hide Winotch', 'Restart Winotch', 'Close Winotch'];
+  const h = 34 * rows.length + 10;
+  const x = W / 2 + 62, y = 54;
+  floatingSurface(x, y, w, h, 13, t, 1, .9);
+  rows.forEach((row, i) => {
+    const rowY = y + 5 + i * 34;
+    if (i === 1) fillRR(x + 4, rowY + 2, w - 8, 30, 8, t.cardHover);
+    label(row, x + 14, rowY + 22, 12, i === 2 ? t.danger : t.text, { weight: '600', maxW: 138 });
+  });
+}
+
+function drawToast(t, x, y, w = 300, h = 70) {
+  floatingSurface(x, y, w, h, 18, t, 1, 1.1);
+  fillRR(x + 13, y + h / 2 - 15, 30, 30, 9, rgba(t.text, .07));
+  ctx.save();
+  ctx.clip(pathRR(x + 13, y + h / 2 - 15, 30, 30, 9));
+  bolt(x + 28, y + h / 2, 17, rgba(t.text, .92));
+  ctx.restore();
+  label('Charger connected', x + 55, y + 27, 12.5, t.text, { weight: '600', maxW: 226 });
+  label('Battery at 82% · charging', x + 55, y + 45, 10.5, t.text, { alpha: .66, maxW: 226 });
+  levelBar(x + 16, y + h - 15, w - 32, 3.5, 0.82, t.text, .12, t.ok, 1);
+}
+
+/* ── scenes ─────────────────────────────────────────────────────────────── */
+function sceneCollapsed() {
+  wallpaper('wall-dark', true);
+  const t = DARK;
+  drawPill(t);
+  label('Winotch · classic preview', W - 20, H - 18, 9, t.muted,
+    { mono: true, align: 'right', alpha: .35 });
+}
+
+function sceneExpanded() {
+  wallpaper('wall-dark', true);
+  drawPanel(DARK);
+  label('Winotch · classic preview', W - 20, H - 18, 9, DARK.muted,
+    { mono: true, align: 'right', alpha: .35 });
+}
+
+function sceneLight() {
+  wallpaper('wall-light', false);
+  drawPanel(LIGHT);
+  label('Winotch · classic preview', W - 20, H - 18, 9, LIGHT.muted,
+    { mono: true, align: 'right', alpha: .35 });
+}
+
+function sceneGlass() {
+  wallpaper('wall-dark', true);
+  const p = drawPanel(DARK, { glass: true, gradient: SKINS[0][1] });
+  drawToast(DARK, (W - 300) / 2, p.y + p.h + 14);
+  label('Winotch · classic preview', W - 20, H - 18, 9, DARK.muted,
+    { mono: true, align: 'right', alpha: .35 });
+}
+
+function sceneStates() {
+  wallpaper('wall-dark', true);
+  const pill = drawPill(DARK);
+  drawTooltip(pill, DARK);
+  drawMenu(DARK);
+  label('Winotch · classic preview', W - 20, H - 18, 9, DARK.muted,
+    { mono: true, align: 'right', alpha: .35 });
+}
+
+function sceneSkins() {
+  // the brand board: ink stage, no wallpaper
+  const g = ctx.createRadialGradient(W * .22, H * .10, 20, W * .35, H * .25, H * 1.1);
+  g.addColorStop(0, 'rgba(232,223,206,0.10)');
+  g.addColorStop(1, 'rgba(20,18,15,0)');
+  ctx.fillStyle = DARK.ink; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  if (grainPattern) {
+    ctx.save(); ctx.globalAlpha = .08; ctx.fillStyle = grainPattern; ctx.fillRect(0, 0, W, H); ctx.restore();
+  }
+
+  label('Ten lights, one ink', 64, 92, 34, DARK.text, { weight: '600', letter: -1 });
+  label('Low-chroma washes over the same warm black. Colour is kept for state — a hot mic, a camera, a call, a charger.',
+    66, 120, 12, DARK.muted);
+
+  const cellW = 190, startX = 64, startY = 176;
+  SKINS.forEach(([name, stops, id], i) => {
+    const col = i % 5, row = Math.floor(i / 5);
+    const x = startX + col * cellW;
+    const y = startY + row * 112;
+    const cw = 160, ch = 44, r = 22;
+    fillRR(x, y, cw, ch, r, DARK.ink);
+    const wg = ctx.createLinearGradient(x, y, x + cw, y + ch);
+    stops.forEach(([rr, gg, bb, a], k) => wg.addColorStop(k / 2, `rgba(${rr},${gg},${bb},${a})`));
+    fillRR(x, y, cw, ch, r, wg);
+    // a little row so contrast is visible, not asserted
+    ctx.beginPath(); ctx.arc(x + 23, y + 22, 3.4, 0, Math.PI * 2);
+    ctx.fillStyle = DARK.accent; ctx.fill();
+    label('09:41', x + 36, y + 27.5, 15, DARK.text, { weight: '600', letter: -.25 });
+    label('14°', x + 100, y + 26, 10.5, DARK.muted, { mono: true });
+    label(name, x, y + 66, 12.5, DARK.text, { weight: '500', maxW: 160 });
+    label('gradient.' + id, x, y + 82, 9, DARK.muted, { mono: true, alpha: .6, maxW: 160 });
+  });
+
+  // the mark at real sizes
+  const icon = images['icon-256'];
+  if (icon) {
+    ctx.drawImage(icon, 64, 428, 64, 64);
+    ctx.drawImage(icon, 140, 456, 32, 32);
+    ctx.drawImage(icon, 184, 472, 16, 16);
+  }
+  label('The mark', 64, 514, 10.5, DARK.muted, { mono: true, letter: .5, alpha: .7 });
+  label('Paper tile, ink capsule, a real notch cut out of the top edge.', 64, 534, 11.5, DARK.text);
+
+  // type + palette
+  label('Aa', 420, 492, 52, DARK.text, { weight: '600', letter: -1.5 });
+  label('Aptos — display 34 / pill 15 / body 11.5 / micro 10.5', 420, 516, 10, DARK.muted, { mono: true });
+  label('Numerals are tabular in the version badge; display type gets −0.02em tracking.', 420, 534, 11, DARK.muted);
+
+  const chips = [['#14120F', 'ink'], ['#F4EFE6', 'paper'], ['#E8DFCE', 'accent'], ['#BDB5A8', 'muted']];
+  chips.forEach(([hex, name], i) => {
+    const x = 64 + i * 212, y = 590;
+    fillRR(x, y, 28, 28, 9, hex);
+    strokeRR(x, y, 28, 28, 9, rgba(DARK.text, .18));
+    label(name, x + 38, y + 12, 10, DARK.text, { weight: '500' });
+    label(hex, x + 38, y + 25, 9, DARK.muted, { mono: true });
+  });
+
+  label('Winotch · classic brand kit', W - 20, H - 18, 9, DARK.muted,
+    { mono: true, align: 'right', alpha: .35 });
+}
+
+/* ── settings mock ──────────────────────────────────────────────────────── */
+function segmented(x, y, w, options, selected, t) {
+  fillRR(x, y, w, 28, 9, t.light ? '#EFE8DA' : '#2B261F');
+  const seg = (w - 4) / options.length;
+  options.forEach((opt, i) => {
+    const sx = x + 2 + i * seg;
+    if (i === selected) {
+      fillRR(sx, y + 2, seg, 24, 7, t.accent);
+      centerLabel(opt, sx + seg / 2, y + 14.5, 10.5, t.light ? '#F7F3EA' : '#17130F', { weight: '600' });
+    } else {
+      centerLabel(opt, sx + seg / 2, y + 14.5, 10.5, t.muted);
+    }
+  });
+}
+
+function toggle(x, y, on, t) {
+  fillRR(x, y, 44, 26, 13, on ? t.accent : (t.light ? '#E4DCCD' : '#3B342B'));
+  ctx.beginPath(); ctx.arc(x + (on ? 31 : 13), y + 13, 11, 0, Math.PI * 2);
+  ctx.fillStyle = on ? '#17130F' : t.muted; ctx.fill();
+}
+
+function sceneSettings() {
+  // a neutral room, not a wallpaper
+  const bg = ctx.createRadialGradient(W * .5, H * .16, 40, W * .5, H * .6, H);
+  bg.addColorStop(0, '#262320'); bg.addColorStop(1, '#0D0C0A');
+  ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+  if (grainPattern) {
+    ctx.save(); ctx.globalAlpha = .05; ctx.fillStyle = grainPattern; ctx.fillRect(0, 0, W, H); ctx.restore();
+  }
+
+  const t = { ...DARK, panelTop: '#1B1814', panelBottom: '#141110' };
+  const x = 90, y = 10, w = 900, h = 660, r = 22;
+  ctx.save();
+  ctx.shadowColor = 'rgba(0,0,0,0.65)'; ctx.shadowBlur = 40; ctx.shadowOffsetY = 18;
+  fillRR(x, y, w, h, r, t.panelTop);
+  ctx.restore();
+  strokeRR(x, y, w, h, r, t.stroke, 1);
+
+  // rail
+  const railX = x + 14, railW = 212;
+  ctx.save();
+  ctx.beginPath(); ctx.roundRect(x, y, railW, h, [r, 0, 0, r]); ctx.clip();
+  ctx.fillStyle = t.panelTop; ctx.fillRect(x, y, railW, h);
+  ctx.restore();
+
+  // mark: capsule with a notch cut into its top edge (even-odd), paper fill
+  ctx.save();
+  ctx.fillStyle = t.text;
+  ctx.beginPath();
+  ctx.roundRect(railX + 8, y + 27, 20, 6, 3);
+  const nx = railX + 13.6, ny = y + 27, nw = 4.8, nd = 2.6;
+  ctx.moveTo(nx, ny);
+  ctx.lineTo(nx, ny + nd - 1.2);
+  ctx.quadraticCurveTo(nx, ny + nd, nx + 1.2, ny + nd);
+  ctx.lineTo(nx + nw - 1.2, ny + nd);
+  ctx.quadraticCurveTo(nx + nw, ny + nd, nx + nw, ny + nd - 1.2);
+  ctx.lineTo(nx + nw, ny);
+  ctx.closePath();
+  ctx.fill('evenodd');
+  ctx.restore();
+  label('Winotch', railX + 36, y + 39, 14, t.text, { weight: '600' });
+
+  const nav = ['Basics', 'Appearance', 'Display & startup', 'Pill', 'Calls & media', 'Alerts & quiet mode', 'Widgets'];
+  nav.forEach((item, i) => {
+    const ny = y + 74 + i * 38;
+    if (i === 1) {
+      fillRR(railX + 4, ny, 180, 32, 9, t.cardHover);
+      label(item, railX + 14, ny + 21, 12.5, t.text, { weight: '600', maxW: 180 });
+    } else {
+      label(item, railX + 14, ny + 21, 12.5, t.muted, { maxW: 180 });
+    }
+  });
+
+  const badgeY = y + h - 50;
+  // The sheet includes two fixes that are not in the v5.2.2 release, so the
+  // badge says preview rather than implying the shipped build looks like this.
+  fillRR(railX + 6, badgeY, 124, 26, 13, t.card);
+  strokeRR(railX + 6, badgeY, 124, 26, 13, t.stroke);
+  label('v5.2.2 · preview', railX + 16, badgeY + 17, 10, t.muted, { mono: true });
+
+  // divider
+  ctx.fillStyle = t.stroke; ctx.fillRect(x + railW, y, 1, h);
+
+  // pane
+  const px = x + railW + 28;
+  label('Appearance', px, y + 48, 22, t.text, { weight: '600', letter: -.3 });
+  label('Theme, accent, font, surface, glass and layout', px, y + 70, 11, t.muted);
+
+  const cw = w - railW - 52;
+  const cy0 = y + 90;
+  fillRR(px, cy0, cw, 196, 14, t.card);
+  strokeRR(px, cy0, cw, 196, 14, t.stroke);
+  const row1 = (i) => cy0 + 18 + i * 60;
+  const divider = (ry) => {
+    ctx.fillStyle = rgba(t.stroke, .5);
+    ctx.fillRect(px + 16, ry, cw - 32, 1);
+  };
+  const combo = (text, ry) => {
+    fillRR(px + cw - 226, ry - 10, 210, 28, 9, t.cardHover);
+    label(text, px + cw - 214, ry + 8, 11.5, t.text, { weight: '500', maxW: 170 });
+    label('›', px + cw - 26, ry + 9, 16, t.muted, { align: 'center' });
+  };
+
+  label('Theme', px + 16, row1(0) + 2, 12.5, t.text, { weight: '500' });
+  label('System, a colour, or your wallpaper', px + 16, row1(0) + 18, 10.5, t.muted);
+  combo('Dark', row1(0));
+
+  label('Accent', px + 16, row1(1) + 2, 12.5, t.text, { weight: '500' });
+  label('Preset, custom, or Windows', px + 16, row1(1) + 18, 10.5, t.muted);
+  const swatches = ['#E8DFCE', '#C08563', '#8FA98C', '#8FA6BE', '#A392B0', '#8E8B84', '#7FA0C8'];
+  swatches.forEach((hex, i) => {
+    const sx = px + cw - 216 + i * 30, sy = row1(1) + 4;
+    ctx.beginPath(); ctx.arc(sx, sy, 10, 0, Math.PI * 2); ctx.fillStyle = hex; ctx.fill();
+    if (i === 0) {
+      ctx.beginPath(); ctx.arc(sx, sy, 12.6, 0, Math.PI * 2);
+      ctx.strokeStyle = rgba(t.muted, .9); ctx.lineWidth = 1.2; ctx.stroke();
+    }
+  });
+
+  label('Font', px + 16, row1(2) + 2, 12.5, t.text, { weight: '500' });
+  label('Aptos, or a Windows face', px + 16, row1(2) + 18, 10.5, t.muted);
+  combo('Aptos', row1(2));
+  [48, 108].forEach((dy) => divider(cy0 + dy));
+
+  const cy = cy0 + 206;
+  fillRR(px, cy, cw, 256, 14, t.card);
+  strokeRR(px, cy, cw, 256, 14, t.stroke);
+  const row2 = (i) => cy + 18 + i * 60;
+
+  label('Gradient', px + 16, row2(0) + 2, 12.5, t.text, { weight: '500' });
+  label('A background skin over the ink', px + 16, row2(0) + 18, 10.5, t.muted);
+  fillRR(px + cw - 226, row2(0) - 4, 36, 20, 6, DARK.ink);
+  const cg = ctx.createLinearGradient(px + cw - 226, row2(0) - 4, px + cw - 190, row2(0) + 16);
+  SKINS[0][1].forEach(([rr, gg, bb, a], k) => cg.addColorStop(k / 2, `rgba(${rr},${gg},${bb},${a})`));
+  fillRR(px + cw - 226, row2(0) - 4, 36, 20, 6, cg);
+  strokeRR(px + cw - 226, row2(0) - 4, 36, 20, 6, rgba(t.text, .18));
+  label('Dusk', px + cw - 180, row2(0) + 12, 12, t.text, { weight: '500' });
+  label('›', px + cw - 22, row2(0) + 12, 16, t.muted, { align: 'center' });
+
+  label('Surface', px + 16, row2(1) + 2, 12.5, t.text, { weight: '500' });
+  label('Solid is opaque; Glass and Acrylic blur', px + 16, row2(1) + 18, 10.5, t.muted);
+  segmented(px + cw - 226, row2(1) - 10, 210, ['Glass', 'Acrylic', 'Solid'], 2, t);
+
+  label('Layout', px + 16, row2(2) + 2, 12.5, t.text, { weight: '500' });
+  label('Classic is ink and paper; Glance is glass', px + 16, row2(2) + 18, 10.5, t.muted);
+  segmented(px + cw - 226, row2(2) - 10, 210, ['Classic', 'Glance'], 0, t);
+
+  label('Glossy glass', px + 16, row2(3) + 2, 12.5, t.text, { weight: '500' });
+  label('Milled capsule, specular rim, framed cards', px + 16, row2(3) + 18, 10.5, t.muted);
+  toggle(px + cw - 60, row2(3) - 10, false, t);
+  [48, 108, 168].forEach((dy) => divider(cy + dy));
+
+  // footer
+  const fy = y + h - 84;
+  fillRR(px, fy, cw, 66, 14, t.card);
+  strokeRR(px, fy, cw, 66, 14, t.stroke);
+  drawGear(px + 26, fy + 24, 7, t.accent);
+  label('Settings apply live', px + 42, fy + 22, 11, t.text, { weight: '600' });
+  label('%LOCALAPPDATA%\\Winotch\\settings.json', px + 42, fy + 38, 10, t.muted, { mono: true, alpha: .8, maxW: 340 });
+  fillRR(px + cw - 226, fy + 34, 96, 26, 8, t.cardHover);
+  centerLabel('Factory reset', px + cw - 178, fy + 47.5, 10.5, t.muted);
+  fillRR(px + cw - 120, fy + 34, 104, 26, 8, t.accent);
+  centerLabel('Done', px + cw - 68, fy + 47.5, 11, '#17130F', { weight: '600' });
+
+}
+
+/* ── boot ───────────────────────────────────────────────────────────────── */
+const draws = {
+  collapsed: sceneCollapsed,
+  expanded: sceneExpanded,
+  light: sceneLight,
+  glass: sceneGlass,
+  states: sceneStates,
+  skins: sceneSkins,
+  settings: sceneSettings,
+};
+
+ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+makeGrain();
+window.showScene = (name) => {
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  ctx.clearRect(0, 0, W, H);
+  (draws[name] || sceneCollapsed)();
+};
+
+Promise.all([
+  loadImage('wall-dark', 'assets/wall-dark.jpg'),
+  loadImage('wall-light', 'assets/wall-light.jpg'),
+  loadImage('icon-256', 'assets/icon-256.png'),
+]).then(() => {
+  window.showScene(scene);
+  window.__ready = true;
+});
+</script>
+</body>
+</html>

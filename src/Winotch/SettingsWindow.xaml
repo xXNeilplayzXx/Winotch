@@ -29,7 +29,7 @@
                          read as a status LED on a device. -->
                     <Path Width="20" Height="20" Stretch="None" VerticalAlignment="Center"
                           Fill="{DynamicResource NotchText}"
-                          Data="F0 M2,7 H18 A3,3 0 0 1 18,13 H2 A3,3 0 0 1 2,7 Z M7.6,9.6 V5.8 A2.1,2.1 0 0 1 9.7,3.7 H10.3 A2.1,2.1 0 0 1 12.4,5.8 V9.6 Z" />
+                          Data="F0 M2,7 H18 A3,3 0 0 1 18,13 H2 A3,3 0 0 1 2,7 Z M7.6,7 V7.5 Q7.6,9.6 9.7,9.6 H10.3 Q12.4,9.6 12.4,7.5 V7 Z" />
                     <TextBlock Text="Winotch" FontSize="14" FontWeight="SemiBold"
                                Margin="8,0,0,0" VerticalAlignment="Center" />
                 </StackPanel>

@@ -234,7 +234,7 @@ public static class GlossyGlass
         using (var contact = new SKPaint
         {
             Style = SKPaintStyle.Stroke,
-            StrokeWidth = Math.Max(1.1f, rect.Height * 0.016f),
+            StrokeWidth = Math.Clamp(rect.Height * 0.016f, 1.1f, 2f),
             Color = Sk(Col.Black, 0.24 * alpha),
             IsAntialias = true,
         })
@@ -246,7 +246,9 @@ public static class GlossyGlass
         // upper arc and turns warm where the specular meets the bottom edge, so
         // one gradient down the vertical axis carries both — a single flat
         // stroke cannot be bright at the top and warm at the bottom.
-        var rimWidth = Math.Max(1.2f, rect.Height * 0.015f);
+        // The rim is a highlight, not a frame: cap it so a tall panel does not
+        // wear a thick white bumper the 44px pill never shows at its scale.
+        var rimWidth = Math.Clamp(rect.Height * 0.015f, 1.2f, 2.4f);
         using (var rimShader = SKShader.CreateLinearGradient(
             new SKPoint(rect.Left, rect.Top), new SKPoint(rect.Left, rect.Bottom),
             [Sk(palette.CapsuleEdge, 0.55 * alpha), Sk(palette.CapsuleEdge, 0.16 * alpha),

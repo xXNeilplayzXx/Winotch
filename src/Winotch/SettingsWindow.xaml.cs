@@ -348,7 +348,7 @@ public partial class SettingsWindow : Window
                     _blurRow.Visibility = glass && blurEnabled ? Visibility.Visible : Visibility.Collapsed;
                 }),
             MakeChoiceRow("Layout",
-                "Classic and Glance are the same notch at the same size; Glance repaints it in the high-gloss glass skin",
+                "Classic is the ink-and-paper surface; Glance repaints it in the high-gloss glass skin",
                 new[] { ("classic", "Classic"), ("glance", "Glance") },
                 s.Appearance.ShellLayout == ShellLayoutMode.Glance ? "glance" : "classic",
                 v =>
@@ -359,7 +359,7 @@ public partial class SettingsWindow : Window
                     UpdateAppearance(x => x.WithShellLayout(layout));
                 }),
             MakeToggleRow("Glossy glass",
-                "The milled midnight capsule with its blue glow and halo, and framed slate cards (also implied by Glance)",
+                "The milled capsule with its paper rim and halo, and framed cards (also implied by Glance)",
                 s.Appearance.GlossyGlass,
                 v => UpdateAppearance(x => x with { GlossyGlass = v })),
             _blurEnabledRow,

@@ -1329,7 +1329,7 @@ public sealed class IslandShell
             else
             {
                 // Classic ink: one opaque near-black fill, edge to edge. The
-                // reference island has no border, rim or top highlight, so the
+                // Classic surface has no border, rim or top highlight, so the
                 // body is a single flat colour rather than a vertical gradient.
                 // Light theme keeps the palette gradient — its content is drawn
                 // dark, so black ink would swallow the text.
@@ -1378,8 +1378,8 @@ public sealed class IslandShell
                     _blend * 255, () => DrawPanel(canvas, rect));
             }
 
-            // No lit top edge: the reference island's ink meets the desktop
-            // cleanly, so the one-pixel highlight is gone.
+            // No lit top edge: Classic's ink meets the desktop cleanly, so the
+            // one-pixel highlight is gone.
         }
         canvas.Restore();
 
@@ -2143,17 +2143,23 @@ public sealed class IslandShell
         var right = left + width;
         var enabled = CurrentSettings.Widgets.Enabled;
         var index = enabled.IndexOf(id);
-        var cy = top + 16;
+        var cy = top + 18;
 
         var headerColor = GlossySkin
             ? _resolvedTheme.IsLight ? Col.Rgba(0x39, 0x48, 0x5C) : Col.Rgba(0xDC, 0xE6, 0xF4)
             : ShellUi.Muted;
-        TextKit.Draw(canvas, WidgetSettings.Labels[id].ToUpperInvariant(), left + 22, top + 10, 8.5f,
+        // Stop the label before the four 28px controls that start at right-104:
+        // a long widget name ellipsizes instead of running under the icons.
+        var headerLabel = ShellUi.Ellipsize(WidgetSettings.Labels[id].ToUpperInvariant(),
+            Math.Max(40, width - 138), 8.5f, TextKit.Monospace);
+        TextKit.Draw(canvas, headerLabel, left + 22, top + 10, 8.5f,
             ShellUi.Fade(headerColor, 1), TextKit.Monospace);
 
         // ✕ remove
-        DrawCardIconButton(canvas, right - 10, cy, "\uE711", () => RemoveWidget(id));
-        var cx = right - 10;
+        // Keep the close glyph clear of the card's rounded edge: at 10px in,
+        // its box nearly touched the border and read as escaping the card.
+        DrawCardIconButton(canvas, right - 20, cy, "\uE711", () => RemoveWidget(id));
+        var cx = right - 20;
 
         // ⚙ edit (configurable cards only)
         Action? edit = id switch
@@ -3182,8 +3188,10 @@ public sealed class IslandShell
         var bounds = new SKRect(cx - 15, cy - 15, cx + 15, cy + 15);
         var pressed = action is not null && IsPressed(bounds);
         var pressScale = pressed ? 0.94f : 1f;
-        if (hovering || pressed) ShellUi.FillCircle(canvas, cx, cy, 15 * pressScale, hover);
-        if (pressed) ShellUi.FillCircle(canvas, cx, cy, 15 * pressScale, PressVeil);
+        // A 15px hover disc at this inset grazed the card stroke. The hit area
+        // stays 30px; the visible disc is 13 so it always keeps 5px of air.
+        if (hovering || pressed) ShellUi.FillCircle(canvas, cx, cy, 13 * pressScale, hover);
+        if (pressed) ShellUi.FillCircle(canvas, cx, cy, 13 * pressScale, PressVeil);
         ShellUi.DrawGlyph(canvas, glyph, cx, cy, 12.5f * pressScale, hovering ? color : ShellUi.Fade(color, 0.82f));
         if (action is not null) RegisterButton(bounds, action);
     }
@@ -3473,6 +3481,30 @@ public sealed class IslandShell
         return media.PositionSeconds + elapsed;
     }
 
+    /// <summary>A drawn bolt for the charger toast. The emoji at 16px sat
+    /// unevenly inside the 30px tile, so the one toast icon that is part of the
+    /// chrome is geometry rather than a colour font glyph.</summary>
+    private static void DrawChargingBolt(SKCanvas canvas, SKRect tile, Col color)
+    {
+        var cx = tile.MidX;
+        var cy = tile.MidY;
+        using var path = new SKPath();
+        path.MoveTo(cx + 1.8f, cy - 7.8f);
+        path.LineTo(cx - 4.6f, cy + 0.9f);
+        path.LineTo(cx - 0.7f, cy + 0.9f);
+        path.LineTo(cx - 1.8f, cy + 7.8f);
+        path.LineTo(cx + 4.6f, cy - 1.3f);
+        path.LineTo(cx + 0.7f, cy - 1.3f);
+        path.Close();
+        using var paint = new SKPaint
+        {
+            Color = new SKColor(color.R, color.G, color.B, color.A),
+            IsAntialias = true,
+            Style = SKPaintStyle.Fill,
+        };
+        canvas.DrawPath(path, paint);
+    }
+
     private void DrawToasts(SKCanvas canvas)
     {
         if (_toasts.Count == 0) return;
@@ -3516,10 +3548,23 @@ public sealed class IslandShell
             var tile = new SKRect(card.Left + 13, card.MidY - 15, card.Left + 43, card.MidY + 15);
             if (hasIcon)
             {
+                // Clip the tile as well as fitting the icon: a colour emoji's
+                // visual bounds are wider than its 16px em, and the tile is the
+                // container it must never paint outside of.
+                canvas.Save();
+                canvas.ClipRoundRect(new SKRoundRect(tile, 9), SKClipOperation.Intersect, true);
                 FillRound(canvas, tile.Left, tile.Top, tile.Width, tile.Height, 9,
                     ShellUi.Fade(ShellUi.Text, 0.07 * alpha));
-                TextKit.DrawCentered(canvas, toast.Spec.Icon, tile.MidX, tile.MidY, 16,
-                    ShellUi.Fade(Col.White, alpha), TextKit.Emoji);
+                if (toast.Spec.Icon == "⚡")
+                {
+                    DrawChargingBolt(canvas, tile, ShellUi.Fade(Col.White, alpha));
+                }
+                else
+                {
+                    TextKit.DrawCentered(canvas, toast.Spec.Icon, tile.MidX, tile.MidY, 16,
+                        ShellUi.Fade(Col.White, alpha), TextKit.Emoji);
+                }
+                canvas.Restore();
             }
 
             var textX = hasIcon ? tile.Right + 12 : card.Left + 16;

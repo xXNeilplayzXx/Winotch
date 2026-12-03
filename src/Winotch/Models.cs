@@ -84,8 +84,8 @@ public static class CallChipLayout
     }
 }
 
-/// <summary>Which skin the notch wears. Both layouts are the classic pill at the
-/// same size with the same hover panel — Classic paints the flat palette surface
+/// <summary>Which skin the notch wears. Both layouts are the same pill at the
+/// same size with the same hover panel — Classic paints the ink-and-paper surface
 /// and Glance paints the high-gloss glass treatment over it.</summary>
 public enum ShellLayoutMode { Classic, Glance }
 
@@ -102,13 +102,13 @@ public sealed record AppearanceSettings
     public string Gradient { get; init; } = GradientSkin.None;
     public SurfaceMode Surface { get; init; } = SurfaceMode.Solid;
 
-    /// <summary>The high-gloss glass treatment: the milled midnight capsule with
-    /// its blue glow and halo, and the framed slate cards. Independent of
+    /// <summary>The high-gloss glass treatment: the milled capsule with its
+    /// paper rim and halo, and the framed cards. Independent of
     /// <see cref="Surface"/> — the surface decides how translucent the shell is,
-    /// this decides whether it is painted as glass or as its flat palette.</summary>
+    /// this decides whether it is painted as glass or as its ink-and-paper palette.</summary>
     public bool GlossyGlass { get; init; }
 
-    /// <summary>Which skin the notch wears — the classic flat palette or the
+    /// <summary>Which skin the notch wears — the ink-and-paper Classic or the
     /// high-gloss glass. Paint only; the geometry is shared by both.</summary>
     public ShellLayoutMode ShellLayout { get; init; } = ShellLayoutMode.Classic;
 

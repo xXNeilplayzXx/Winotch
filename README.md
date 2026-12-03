@@ -2,10 +2,10 @@
 
 **A Dynamic Island–style notch for Windows 10/11.** A slim pill hangs at the top of your screen showing the essentials — then springs open on hover into a full panel of widgets: media controls, weather, a focus timer, clipboard history, app shortcuts and more.
 
-<!-- HERO: screenshots/collapsed.png — clean capture of the pill on a desktop -->
+<!-- Design preview of the Classic surface. -->
 
 <p align="center">
-  <img src="screenshots/collapsed.png" alt="The Winotch pill" width="720">
+  <img src="tools/preview/classic-collapsed.jpg" alt="The Winotch Classic pill" width="720">
 </p>
 
 Written in C# with a custom SkiaSharp renderer — lightweight, smooth, and every pixel of the screen stays clickable except the pill itself.
@@ -15,12 +15,14 @@ Written in C# with a custom SkiaSharp renderer — lightweight, smooth, and ever
 ## What it looks like
 
 <p align="center">
-  <img src="screenshots/expanded.png" alt="The expanded notch with widgets" width="720">
+  <img src="tools/preview/classic-expanded.jpg" alt="The expanded Classic notch with widgets" width="720">
 </p>
 
 <p align="center">
-  <img src="screenshots/settings.png" alt="Winotch Settings" width="720">
+  <img src="tools/preview/classic-settings.jpg" alt="Winotch Settings" width="720">
 </p>
+
+_Design previews rendered from the shipped Classic tokens; see [`tools/preview`](tools/preview/README.md). They are simulations, not Windows captures._
 
 ## Highlights
 
@@ -86,7 +88,8 @@ Each card sizes itself independently — hit **⚙** on a card and pick **Compac
 - **Gradients** — Dusk, Tide, Haze, Rose, Slate, Sand, Sage, Plum, Ink or Moss: low-chroma tints of the island's body, not neon skins.
 - **Fonts** — every font family installed on your PC, or **Import font…** to add your own `.ttf`/`.otf` (stored in `%LOCALAPPDATA%\Winotch\Fonts`). Applies to the notch and the whole UI.
 - **Size** — Compact / Standard / Wide presets plus fine width/height sliders (draft-and-apply so you can compare before committing). The standard default is 220 × 45 px.
-- **Glance** — the smoked-glass skin for the notch and its panel, at the same size as Classic.
+- **Classic** — the default ink-and-paper surface: warm near-black ink, paper type, no border, rim or top highlight.
+- **Glance** — the optional smoked-glass skin for the notch and its panel, at the same size as Classic.
 - **Glass settings** — opacity and blur strength, with a glass on/off switch.
 
 ### Alerts & extras
