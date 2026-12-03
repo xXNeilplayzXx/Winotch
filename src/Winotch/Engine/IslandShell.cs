@@ -30,6 +30,15 @@ public sealed class IslandShell
     private const double IslandTopMini = 10;
     private const double IslandTopPanel = 12;
 
+    /// <summary>Gap between a bottom-docked island and the bottom of the usable
+    /// area. The same inset a side capsule keeps from its edge, so a docked
+    /// pill does not look glued to the screen.</summary>
+    private const double BottomInset = 8;
+
+    /// <summary>Bottom of the usable area in canvas DIP, reported by the host
+    /// from the monitor's work area. Positive infinity until it does.</summary>
+    private double _dockBottom = double.PositiveInfinity;
+
     private readonly SettingsService _settings;
     private readonly ThemeService _themeService;
     // The morph runs on the reference island spring (see IslandMotion): the
@@ -140,7 +149,14 @@ public sealed class IslandShell
         });
     }
 
-    private bool Vertical => CurrentSettings.General.Edge != PillEdge.Top;
+    /// <summary>Side mode: the sliced edge that rotates the pill vertical and
+    /// slides a panel out beside it. Top and Bottom are both horizontal.</summary>
+    private bool Vertical => CurrentSettings.General.Edge is PillEdge.Left or PillEdge.Right;
+
+    /// <summary>Docked to the bottom of the screen: the pill rests above the
+    /// lower edge and the panel grows upward, so everything that hangs off the
+    /// island has to mirror.</summary>
+    private bool BottomEdge => CurrentSettings.General.Edge == PillEdge.Bottom;
 
     /// <summary>True when the notch wears the high-gloss glass skin — see
     /// <see cref="AppearanceSettings.UsesGlossySkin"/>.</summary>
@@ -157,7 +173,36 @@ public sealed class IslandShell
     private bool _paused;
     private bool _addMenuOpen;
     private bool _contextMenuOpen;
+
+    /// <summary>Seconds since the island menu opened. The menu scales up from
+    /// the pill (its trigger) rather than appearing as a finished rectangle.
+    /// 130ms is short enough that a right-click still feels instant.</summary>
+    private double _contextMenuAge;
+    private const double MenuOpenSeconds = 0.13;
+
+    /// <summary>The right-click menu's rows, built once. The height the clamp,
+    /// the hit test and the paint all use is derived from this array, so a row
+    /// cannot silently sit outside the clickable region.</summary>
+    private readonly (string Label, Action Action, bool Danger)[] _contextMenuItems;
+
+    /// <summary>The LED's tooltip waits before it shows, so brushing the dot on
+    /// the way somewhere else does not flash a label. Once shown it stays for as
+    /// long as the pointer does — the delay is only about accidental activation.</summary>
+    private bool _ledHovered;
+    private DateTime _ledHoverAt;
+    private SKPoint? _ledCenter;
+    // The dot is exempt from hover-to-expand (see UpdateGeometry), so a short
+    // dwell is safe again: it cannot be covered by the panel while the pointer
+    // stays on it. 180ms avoids a flash when the pointer merely crosses it.
+    private const double LedTooltipDelay = 0.18;
+    private const double LedTooltipFade = 0.12;
     private double _contextMenuX, _contextMenuY;
+
+    /// <summary>The right-click menu's size. The clamp that keeps it on screen,
+    /// the hit test that keeps it clickable and its own drawing all read these —
+    /// three numbers that used to be three separate literals.</summary>
+    private const double ContextMenuWidth = 168, ContextMenuRowHeight = 34;
+    private double ContextMenuHeight => ContextMenuRowHeight * _contextMenuItems.Length + 10;
     private bool _dataDirty = true;
     private DateTimeOffset _mediaAt = DateTimeOffset.UtcNow;
     // Now-playing chip: the pause grace, plus the title marquee for a track
@@ -296,6 +341,12 @@ public sealed class IslandShell
         _themeService = themeService;
         OffsetX = settings.Current.Appearance.OffsetX;
         OffsetY = settings.Current.Appearance.OffsetY;
+        _contextMenuItems =
+        [
+            ("Hide Winotch", () => { CloseContextMenu(); HideRequested?.Invoke(); }, false),
+            ("Restart Winotch", () => { CloseContextMenu(); RestartRequested?.Invoke(); }, false),
+            ("Close Winotch", () => { CloseContextMenu(); QuitRequested?.Invoke(); }, true),
+        ];
     }
 
     public bool Paused
@@ -340,10 +391,10 @@ public sealed class IslandShell
     /// point, clamped to stay on screen.</summary>
     public void OpenContextMenu(double xDip, double yDip)
     {
-        const double menuW = 168, menuH = 120;
-        _contextMenuX = Math.Clamp(xDip, 4, Math.Max(4, CanvasWidth - menuW - 4));
-        _contextMenuY = Math.Clamp(yDip, 4, Math.Max(4, CanvasHeight - menuH - 4));
+        _contextMenuX = Math.Clamp(xDip, 4, Math.Max(4, CanvasWidth - ContextMenuWidth - 4));
+        _contextMenuY = Math.Clamp(yDip, 4, Math.Max(4, CanvasHeight - ContextMenuHeight - 4));
         _contextMenuOpen = true;
+        _contextMenuAge = 0;
         _addMenuOpen = false;
         MarkDataDirty();
     }
@@ -353,6 +404,7 @@ public sealed class IslandShell
     private void CloseContextMenu()
     {
         _contextMenuOpen = false;
+        _contextMenuAge = 0;
         MarkDataDirty();
     }
 
@@ -378,6 +430,12 @@ public sealed class IslandShell
         _blend is > 0.001 and < 0.999 ||
         _sizeAnimating ||
         _idleMarquee ||
+        // The menu scales in from its trigger and the LED tooltip waits out its
+        // dwell; both need frames while they settle, then stop.
+        (_contextMenuOpen && _contextMenuAge < MenuOpenSeconds) ||
+        (_ledHovered && _ledCenter is not null &&
+            (DateTime.UtcNow - _ledHoverAt).TotalSeconds <
+                LedTooltipDelay + LedTooltipFade + 0.06) ||
         // A live face (slider, transport chip, glance) fades and slides, so it
         // needs frames until the pill falls back to the row.
         _faces.NeedsLiveUpdates ||
@@ -418,10 +476,101 @@ public sealed class IslandShell
         CanvasHeight = heightDip;
     }
 
+    /// <summary>Tell the shell where the usable screen ends vertically, so a
+    /// bottom-docked island rests above the taskbar instead of behind it. Falls
+    /// back to the screen bottom when the host has nothing to report or the
+    /// value belongs to a monitor this canvas no longer covers.</summary>
+    public void SetDockBottom(double dip)
+    {
+        _dockBottom = dip;
+    }
+
+    private double DockBottom =>
+        _dockBottom > 1 && _dockBottom <= CanvasHeight ? _dockBottom : CanvasHeight;
+
+    /// <summary>Where the island's top edge hangs from: the notch style tucks its
+    /// cap above the screen edge, the island style floats just below it, and a
+    /// bottom-docked pill mirrors that inset around the work-area edge. Shared by
+    /// the morph target and the hover trigger so the two cannot drift apart.</summary>
+    private double DockedTop(bool expanded, double height, WinotchSettings settings)
+    {
+        if (BottomEdge) return DockBottom - height - BottomInset;
+        var notch = settings.General.Style == NotchStyle.Notch;
+        return expanded
+            ? (notch ? NotchTopPanel : IslandTopPanel)
+            : (notch ? NotchTopMini : IslandTopMini);
+    }
+
     public void SetCursor(double xDip, double yDip)
     {
+        // The pointer in window space, kept apart from the drawing cursor: a
+        // control block is drawn inside its own transform and remaps _cursorX for
+        // its own hover, but the pointer itself has to stay where the mouse is.
+        _pointerX = xDip;
+        _pointerY = yDip;
         _cursorX = xDip;
         _cursorY = yDip;
+
+        // The LED is the one control with a dwell-delayed tooltip. Track the
+        // entry time here (the pointer is authoritative) and let the frame loop
+        // repaint until it has faded in — never on the move itself.
+        var overLed = OverLed(xDip, yDip);
+        if (overLed && !_ledHovered)
+        {
+            _ledHovered = true;
+            _ledHoverAt = DateTime.UtcNow;
+            MarkDataDirty();
+        }
+        else if (!overLed && _ledHovered)
+        {
+            // Leaving has to repaint too: the tooltip is part of the frame, so
+            // without this it would stay on screen until something else drew.
+            _ledHovered = false;
+            MarkDataDirty();
+        }
+    }
+
+    /// <summary>Where the pointer went down, while it is still down. Controls
+    /// paint their pressed state from this: feedback belongs on the press, and
+    /// waiting for the release is the difference between a control and a picture
+    /// of one.</summary>
+    private Vec2? _pressOrigin;
+
+    /// <summary>The pointer in window space, whatever frame is being drawn.</summary>
+    private double _pointerX, _pointerY;
+
+    /// <summary>The pressed tint, laid over whatever a control already paints.
+    /// A plain black veil rather than a palette token, so "pressed" means the
+    /// same thing on an accent fill, a card and a chip in either theme.</summary>
+    private static readonly Col PressVeil = new(0, 0, 0, 30);
+
+    /// <summary>Begin a press at a point (pointer-down, before the click is known).</summary>
+    public void PointerDown(double xDip, double yDip)
+    {
+        _pressOrigin = new Vec2(xDip, yDip);
+        MarkDataDirty();
+    }
+
+    /// <summary>End a press — whether it committed or was cancelled.</summary>
+    public void PointerUp()
+    {
+        if (_pressOrigin is null) return;
+        _pressOrigin = null;
+        MarkDataDirty();
+    }
+
+    /// <summary>True when the press began inside this control and the pointer is
+    /// still on it. Requiring both means a press that started elsewhere never
+    /// lights a control it happens to pass over, and slipping off cancels it the
+    /// way a button would. Bounds arrive in the drawing frame's coordinates, so
+    /// they are mapped out through the same matrix the hit tests use — otherwise
+    /// the state is wrong on scaled cards and the rotated side pill.</summary>
+    private bool IsPressed(SKRect bounds)
+    {
+        if (_pressOrigin is not { } origin) return false;
+        var screen = ScreenRect(bounds);
+        return screen.Contains(new SKPoint((float)origin.X, (float)origin.Y)) &&
+               screen.Contains(new SKPoint((float)_pointerX, (float)_pointerY));
     }
 
     public void SetMedia(MediaSnapshot? media)
@@ -632,8 +781,13 @@ public sealed class IslandShell
             MarkDataDirty();
         }
 
+        // Opening is the entrance and gets the softer constant; closing is the
+        // system answering the pointer leaving, so it settles faster. Asymmetric
+        // rates are what keep a hover in-and-out from feeling glued.
         var targetBlend = _wantExpanded ? 1.0 : 0.0;
-        _blend += (targetBlend - _blend) * Math.Min(1, deltaTime * 18);
+        var blendRate = targetBlend > _blend ? 18 : 26;
+        _blend += (targetBlend - _blend) * Math.Min(1, deltaTime * blendRate);
+        if (_contextMenuOpen) _contextMenuAge += deltaTime;
         if (_blend < 0.002) _blend = 0;
         if (_blend > 0.998) _blend = 1;
 
@@ -655,6 +809,24 @@ public sealed class IslandShell
 
     private static string MinutesText(TimeSpan duration) =>
         duration.TotalMinutes >= 60 ? $"{duration.TotalHours:0.#} h" : $"{(int)duration.TotalMinutes} min";
+
+    /// <summary>Where a position is allowed to rest. Normally a plain clamp;
+    /// while the pointer is dragging, an edge resists instead of stopping — the
+    /// further out, the less it follows. A hard stop reads as frozen, resistance
+    /// reads as “responsive, but there is nothing more this way”.
+    /// <paramref name="dimension"/> is the size of the dragged thing along that
+    /// axis, so a wide panel resists less than a narrow pill for the same
+    /// overshoot.</summary>
+    private double Settle(double value, double min, double max, double dimension)
+    {
+        if (!Dragging) return Math.Clamp(value, min, max);
+        if (value < min) return min - Rubberband(min - value, dimension);
+        if (value > max) return max + Rubberband(value - max, dimension);
+        return value;
+    }
+
+    private static double Rubberband(double overshoot, double dimension) =>
+        (overshoot * dimension * 0.55) / (Math.Max(1, dimension) + 0.55 * Math.Abs(overshoot));
 
     // ------------------------------------------------------------- geometry
 
@@ -698,8 +870,9 @@ public sealed class IslandShell
             const double inset = 8;
             var edge = settings.General.Edge;
             var capX = edge == PillEdge.Left ? inset : CanvasWidth - miniTarget.Width - inset;
-            var capY = Math.Clamp((CanvasHeight - miniTarget.Height) / 2 + OffsetY,
-                6, Math.Max(6, CanvasHeight - miniTarget.Height - 6));
+            var capY = Settle((CanvasHeight - miniTarget.Height) / 2 + OffsetY,
+                6, Math.Max(6, CanvasHeight - miniTarget.Height - 6),
+                Math.Max(1, miniTarget.Height));
             double tx, ty;
             if (expanded)
             {
@@ -731,9 +904,10 @@ public sealed class IslandShell
         else
         {
             var notch = settings.General.Style == NotchStyle.Notch;
-            var baseTop = notch
-                ? (expanded ? NotchTopPanel : NotchTopMini)
-                : (expanded ? IslandTopPanel : IslandTopMini);
+            // The vertical anchor: a bottom-docked island is pinned by its lower
+            // edge, so its top follows the animated height and the panel grows
+            // upward out of the pill instead of dropping off the screen.
+            var baseTop = DockedTop(expanded, _h, settings);
 
             // Fold the drag offset into the spring target once, instead of
             // adding it to the eased position every frame. Adding it after
@@ -744,13 +918,20 @@ public sealed class IslandShell
             // 1:1 while dragging. Clamped so the island can never be pushed
             // off screen: the notch keeps its designed top-cap clip and the
             // island stays fully visible.
-            var yMin = notch ? NotchTopMini : 0;
-            var yMax = Math.Max(yMin, CanvasHeight - _h);
-            var targetY = Math.Clamp(baseTop + OffsetY, yMin, yMax);
+            var yMin = notch && !BottomEdge ? NotchTopMini : 0;
+            // A docked pill is clamped to the usable area: dragging it down
+            // should not park it behind the taskbar.
+            var yMax = Math.Max(yMin, (BottomEdge ? DockBottom : CanvasHeight) - _h);
+            var xMin = 6;
+            var xMax = Math.Max(xMin, CanvasWidth - _w - 6);
+            var targetY = Settle(baseTop + OffsetY, yMin, yMax, Math.Max(1, _h));
+            var targetX = Settle((CanvasWidth - _w) / 2 + OffsetX, xMin, xMax, Math.Max(1, _w));
             var k = Dragging ? 1 : Math.Min(1, deltaTime * 16);
             _y += (targetY - _y) * k;
-            _x = (CanvasWidth - _w) / 2;
-            _x = Math.Clamp(_x + OffsetX, 6, Math.Max(6, CanvasWidth - _w - 6));
+            // X is set, not eased: the width spring already animates the panel,
+            // and easing the centring on top of it makes the island drift
+            // sideways for a moment every time it grows.
+            _x = targetX;
         }
 
         // Hover toggles expansion with hysteresis (suppressed while dragging
@@ -789,9 +970,10 @@ public sealed class IslandShell
                 var notch = settings.General.Style == NotchStyle.Notch;
                 restX = Math.Clamp((CanvasWidth - mini.Width) / 2 + OffsetX,
                     6, Math.Max(6, CanvasWidth - mini.Width - 6));
-                var yMin = notch ? NotchTopMini : 0;
-                restY = Math.Clamp((notch ? NotchTopMini : IslandTopMini) + OffsetY,
-                    yMin, Math.Max(yMin, CanvasHeight - mini.Height));
+                var yMin = notch && !BottomEdge ? NotchTopMini : 0;
+                var yMax = Math.Max(yMin, (BottomEdge ? DockBottom : CanvasHeight) - mini.Height);
+                restY = Math.Clamp(DockedTop(expanded: false, mini.Height, settings) + OffsetY,
+                    yMin, yMax);
             }
             var restRect = new SKRect((float)(restX - 12), (float)(restY - 12),
                 (float)(restX + mini.Width + 12), (float)(restY + mini.Height + 12));
@@ -799,7 +981,11 @@ public sealed class IslandShell
             // bounds — keep the panel up while the cursor is over it so its
             // rows stay visible and clickable.
             var overAddMenu = _addMenuOpen && AddMenuRect().Contains(cursor);
-            if (!_wantExpanded && hoverRect.Contains(cursor) &&
+            // The status dot is the one control whose job is to explain itself,
+            // and an expanding panel would cover its tooltip before it could be
+            // read. So it opts out of hover-to-expand; moving onto the pill
+            // proper still opens the panel as usual.
+            if (!_wantExpanded && !OverLed(cursor.X, cursor.Y) && hoverRect.Contains(cursor) &&
                 restRect.Contains(cursor) && _blend < 0.5)
             {
                 _wantExpanded = true;
@@ -889,7 +1075,10 @@ public sealed class IslandShell
             }
         }
         h += 12; // bottom pad
-        return Math.Min(h, Math.Max(120, CanvasHeight - 24));
+        // A docked pill has the taskbar under it: the panel has to fit between
+        // the work-area edge and the top of the screen, or its top is clipped.
+        var available = BottomEdge ? DockBottom - BottomInset : CanvasHeight;
+        return Math.Min(h, Math.Max(120, available - 24));
     }
 
     /// <summary>Horizontal open direction lays the cards out in two columns
@@ -1005,15 +1194,24 @@ public sealed class IslandShell
         if (_toasts.Count > 0)
         {
             var (tx, ty, tw) = ToastAnchor();
-            if (xDip >= tx - 8 && xDip <= tx + tw + 8 && yDip >= ty - 4 && yDip <= ty + 160)
+            // The stack hangs below a top-edge island and above a docked one, so
+            // the band mirrors with it. It is measured from the cards that are
+            // actually there (and their arrival travel), never padded to the
+            // tallest possible stack — the screen outside them has to stay
+            // clickable.
+            var reach = ToastStackReach();
+            var near = BottomEdge ? (float)_y - 6 : ty + 6;
+            var far = BottomEdge ? near - reach : near + reach;
+            if (xDip >= tx - 8 && xDip <= tx + tw + 8 &&
+                yDip >= Math.Min(near, far) && yDip <= Math.Max(near, far))
             {
                 return true;
             }
         }
         if (_contextMenuOpen)
         {
-            if (xDip >= _contextMenuX && xDip <= _contextMenuX + 168 &&
-                yDip >= _contextMenuY && yDip <= _contextMenuY + 120)
+            if (xDip >= _contextMenuX && xDip <= _contextMenuX + ContextMenuWidth &&
+                yDip >= _contextMenuY && yDip <= _contextMenuY + ContextMenuHeight)
             {
                 return true;
             }
@@ -1084,10 +1282,10 @@ public sealed class IslandShell
 
         if (glossy && !expanded)
         {
-            // The blue bloom is a collapsed-pill detail. On the tall panel it
-            // reads as an oversized circle under the expanded card stack, so
-            // keep the desktop halo with the capsule and let the panel's own
-            // glass edge define its silhouette.
+            // The contact shadow is a collapsed-pill detail. On the tall panel
+            // it reads as an oversized pool under the expanded card stack, so
+            // keep it with the capsule and let the panel's own glass edge
+            // define its silhouette.
             GlossyGlass.DrawCapsuleHalo(canvas, rect, (float)radius, palette);
         }
 
@@ -1122,11 +1320,11 @@ public sealed class IslandShell
 
             if (glossy)
             {
-                // The material replaces the flat body: the midnight gradient,
-                // the glow pooled low, the inner reflection. The backdrop blur
+                // The material replaces the flat body: the ink gradient, the
+                // specular pooled low, the inner reflection. The backdrop blur
                 // above still runs, so glass over glass keeps its depth.
                 GlossyGlass.DrawCapsuleBody(canvas, rect, (float)radius, palette, bodyAlpha);
-                ShellUi.DrawGradientSkin(canvas, rect, appearance.Gradient);
+                ShellUi.DrawGradientSkin(canvas, rect, appearance.Gradient, bodyAlpha);
             }
             else
             {
@@ -1147,7 +1345,7 @@ public sealed class IslandShell
                     canvas.DrawRect(rect, body);
                 }
 
-                ShellUi.DrawGradientSkin(canvas, rect, appearance.Gradient);
+                ShellUi.DrawGradientSkin(canvas, rect, appearance.Gradient, bodyAlpha);
 
                 if (surface == SurfaceMode.Acrylic)
                 {
@@ -1188,7 +1386,7 @@ public sealed class IslandShell
         if (glossy)
         {
             // Milled edge: crisp outer stroke, softer inner one, and the lit
-            // blue rim along the bottom where the glow spills over the edge.
+            // paper rim along the bottom where the specular spills over.
             GlossyGlass.DrawCapsuleEdge(canvas, rect, (float)radius, palette);
         }
         // Borderless by design: the reference capsule carries no outline, so
@@ -1204,17 +1402,36 @@ public sealed class IslandShell
         // the context menu instead of being cut off at the panel's edge.
         if (_addMenuOpen)
         {
-            DrawAddMenu(canvas, (float)(rect.Right - 14), (float)(rect.Top + 62));
+            DrawAddMenu(canvas);
         }
 
-        // LED hover tooltip (collapsed pill only — the state readout).
-        if (!expanded && !FaceActive && _blend < 0.5)
+        // LED hover tooltip (collapsed pill only — the state readout). The dot
+        // is recorded even when the pointer is elsewhere so SetCursor can test
+        // the dwell against the same geometry that was drawn.
+        // Horizontal puts only: the vertical capsule's dot is rotated with the
+        // row, and a tooltip anchored to it would sit on top of the capsule.
+        if (!expanded && !Vertical && !FaceActive && _blend < 0.5)
         {
             var (ledX, ledY) = LedCenter(rect);
-            if (Math.Abs(_cursorX - ledX) <= 12 && Math.Abs(_cursorY - ledY) <= 12)
+            _ledCenter = new SKPoint(ledX, ledY);
+            if (_ledHovered)
             {
-                DrawLedTooltip(canvas, ledX, ledY);
+                // The dot is exempt from hover-to-expand, so the tooltip can
+                // wait out its dwell and then stay put for as long as the
+                // pointer does. It grows out of the dot rather than appearing
+                // as a finished rectangle.
+                var dwell = (DateTime.UtcNow - _ledHoverAt).TotalSeconds;
+                if (dwell >= LedTooltipDelay)
+                {
+                    DrawLedTooltip(canvas, rect, ledX, ledY,
+                        Easings.EaseOutCubic((dwell - LedTooltipDelay) / LedTooltipFade));
+                }
             }
+        }
+        else
+        {
+            _ledCenter = null;
+            _ledHovered = false;
         }
 
         DrawToasts(canvas);
@@ -1718,15 +1935,7 @@ public sealed class IslandShell
         canvas.Translate(rect.MidX, rect.MidY);
         canvas.RotateDegrees(CurrentSettings.General.Edge == PillEdge.Left ? 90 : -90);
         var local = new SKRect(-(float)_h / 2, -(float)_w / 2, (float)_h / 2, (float)_w / 2);
-        try
-        {
-            _buttonMap = canvas.TotalMatrix;
-            DrawMiniContent(canvas, local);
-        }
-        finally
-        {
-            _buttonMap = null;
-        }
+        InControlFrame(canvas, () => DrawMiniContent(canvas, local));
         canvas.Restore();
     }
 
@@ -1747,9 +1956,8 @@ public sealed class IslandShell
         var y = -length / 2 + 8;
         canvas.Save();
         canvas.Translate(rect.MidX, rect.MidY);
-        try
+        InControlFrame(canvas, () =>
         {
-            _buttonMap = canvas.TotalMatrix;
             foreach (var item in BuildMiniRow())
             {
                 if (item.Kind == MiniKind.Led)
@@ -1768,11 +1976,7 @@ public sealed class IslandShell
                 }
                 y += 8;
             }
-        }
-        finally
-        {
-            _buttonMap = null;
-        }
+        });
         canvas.Restore();
     }
 
@@ -1801,9 +2005,9 @@ public sealed class IslandShell
     private (float Size, SKTypeface Face, Col Color) MiniTextStyle(MiniItem item) => item.Kind switch
     {
         MiniKind.Clock => (15, TextKit.Semibold, ShellUi.Text),
-        MiniKind.Date => (10, TextKit.Monospace, ShellUi.Fade(ShellUi.Muted, 0.95)),
+        MiniKind.Date => (10, TextKit.Monospace, ShellUi.Muted),
         MiniKind.Battery or MiniKind.Weather or MiniKind.Cpu or MiniKind.Memory =>
-            (10.5f, TextKit.Monospace, ShellUi.Fade(ShellUi.Muted, 0.95)),
+            (10.5f, TextKit.Monospace, ShellUi.Muted),
         MiniKind.Call => (11.5f, TextKit.Semibold, ShellUi.Ok),
         MiniKind.Focus => (11.5f, TextKit.Semibold,
             Focus.Phase == FocusTimerPhase.Break ? ShellUi.Ok : ShellUi.Accent),
@@ -1831,34 +2035,56 @@ public sealed class IslandShell
 
     private void DrawContextMenu(SKCanvas canvas)
     {
-        const double menuW = 168, itemH = 34;
-        var items = new (string Label, Action Action, bool Danger)[]
-        {
-            ("Hide Winotch", () => { CloseContextMenu(); HideRequested?.Invoke(); }, false),
-            ("Restart Winotch", () => { CloseContextMenu(); RestartRequested?.Invoke(); }, false),
-            ("Close Winotch", () => { CloseContextMenu(); QuitRequested?.Invoke(); }, true),
-        };
-        var menuH = itemH * items.Length + 10;
+        const double menuW = ContextMenuWidth, itemH = ContextMenuRowHeight;
+        var items = _contextMenuItems;
+        // The same height the clamp and the hit test use; the array is the one
+        // place the row count is written down.
+        var menuH = ContextMenuHeight;
         var x = (float)_contextMenuX;
         var y = (float)_contextMenuY;
 
-        Material.DrawFloatingSurface(canvas,
-            new SKRect(x, y, x + (float)menuW, y + (float)menuH), Material.MenuRadius);
+        // Popovers grow from their trigger, not from their own centre: the menu
+        // hangs off the pill, so it scales out of the edge nearest the click.
+        // The whole block draws (and hit-tests) inside one frame so the scaled
+        // menu and its buttons can never disagree about where a row is.
+        var appear = IslandMotion.ReducedMotion
+            ? 1.0
+            : Easings.EaseOutCubic(Math.Min(1, _contextMenuAge / MenuOpenSeconds));
+        var anchorX = x + (float)menuW / 2;
+        canvas.Save();
+        canvas.Translate(anchorX, y);
+        canvas.Scale((float)(0.96 + 0.04 * appear));
+        canvas.Translate(-anchorX, -y);
 
-        var rowY = y + 5f;
-        foreach (var (label, action, danger) in items)
+        InControlFrame(canvas, () =>
         {
-            var hovering = _cursorX >= x && _cursorX <= x + menuW && _cursorY >= rowY && _cursorY <= rowY + itemH;
-            if (hovering)
+            Material.DrawFloatingSurface(canvas,
+                new SKRect(x, y, x + (float)menuW, y + (float)menuH), Material.MenuRadius,
+                alpha: appear);
+
+            var rowY = y + 5f;
+            foreach (var (label, action, danger) in items)
             {
-                FillRound(canvas, x + 4, rowY + 2, (float)menuW - 8, (float)itemH - 4, 8, ShellUi.CardHover);
+                var hovering = _cursorX >= x && _cursorX <= x + menuW && _cursorY >= rowY && _cursorY <= rowY + itemH;
+                var rowBounds = new SKRect(x, (float)rowY, (float)(x + menuW), (float)(rowY + itemH));
+                var pressed = IsPressed(rowBounds);
+                if (hovering)
+                {
+                    FillRound(canvas, x + 4, rowY + 2, (float)menuW - 8, (float)itemH - 4, 8,
+                        ShellUi.Fade(ShellUi.CardHover, appear));
+                }
+                if (pressed)
+                {
+                    FillRound(canvas, x + 4, rowY + 2, (float)menuW - 8, (float)itemH - 4, 8,
+                        ShellUi.Fade(PressVeil, appear));
+                }
+                var ink = danger ? ShellUi.Danger : (hovering ? ShellUi.Text : ShellUi.Fade(ShellUi.Text, 0.9f));
+                TextKit.Draw(canvas, label, x + 14, rowY + 10, 12, ShellUi.Fade(ink, appear), TextKit.Semibold);
+                RegisterButton(rowBounds, action);
+                rowY += (float)itemH;
             }
-            TextKit.Draw(canvas, label, x + 14, rowY + 10, 12,
-                danger ? ShellUi.Danger : (hovering ? ShellUi.Text : ShellUi.Fade(ShellUi.Text, 0.9f)),
-                TextKit.Semibold);
-            RegisterButton(new SKRect(x, (float)rowY, (float)(x + menuW), (float)(rowY + itemH)), action);
-            rowY += (float)itemH;
-        }
+        });
+        canvas.Restore();
     }
 
     // ------------------------------------------------------ widget dispatch
@@ -1890,22 +2116,7 @@ public sealed class IslandShell
         canvas.Save();
         canvas.Translate(left, top);
         canvas.Scale(f, f);
-        var prevMap = _buttonMap;
-        var prevCursorX = _cursorX;
-        var prevCursorY = _cursorY;
-        _buttonMap = canvas.TotalMatrix;
-        _cursorX = left + (_cursorX - left) / f;
-        _cursorY = top + (_cursorY - top) / f;
-        try
-        {
-            DrawWidgetBodyCore(canvas, 0, 0, width / f, id, settings);
-        }
-        finally
-        {
-            _buttonMap = prevMap;
-            _cursorX = prevCursorX;
-            _cursorY = prevCursorY;
-        }
+        InControlFrame(canvas, () => DrawWidgetBodyCore(canvas, 0, 0, width / f, id, settings));
         canvas.Restore();
     }
 
@@ -1995,9 +2206,9 @@ public sealed class IslandShell
         }
     }
 
-    /// <summary>The floating add-widget menu's bounds, used to keep the
-    /// island expanded while the cursor is over it. Mirrors the anchoring in
-    /// DrawAddMenu (right-aligned to the expanded panel).</summary>
+    /// <summary>The floating add-widget menu's bounds, right-aligned to the
+    /// expanded panel. Both the hover keep-alive and the drawing read it, so the
+    /// clickable rows and the region that keeps them open cannot disagree.</summary>
     private SKRect AddMenuRect()
     {
         var rows = AvailableWidgets().Count;
@@ -2008,13 +2219,15 @@ public sealed class IslandShell
         return new SKRect(right - width, top, right, top + height);
     }
 
-    private void DrawAddMenu(SKCanvas canvas, float right, float top)
+    private void DrawAddMenu(SKCanvas canvas)
     {
         var available = AvailableWidgets();
         var rowH = 30f;
-        var width = 172f;
-        var height = Math.Max(rowH * available.Count + 8, 34);
-        var x = right - width;
+        var menu = AddMenuRect();
+        var x = menu.Left;
+        var top = menu.Top;
+        var width = menu.Width;
+        var height = menu.Height;
 
         Material.DrawFloatingSurface(canvas, new SKRect(x, top, x + width, top + height),
             Material.MenuRadius);
@@ -2028,13 +2241,16 @@ public sealed class IslandShell
         var rowY = top + 4f;
         foreach (var id in available)
         {
+            var rowRect = new SKRect(x, rowY, x + width, rowY + rowH);
             var hovering = _cursorX >= x && _cursorX <= x + width && _cursorY >= rowY && _cursorY <= rowY + rowH;
-            if (hovering)
+            var pressed = IsPressed(rowRect);
+            if (hovering || pressed)
             {
                 FillRound(canvas, x + 4, rowY + 2, width - 8, rowH - 4, 7, ShellUi.CardHover);
+                if (pressed) FillRound(canvas, x + 4, rowY + 2, width - 8, rowH - 4, 7, PressVeil);
             }
             TextKit.Draw(canvas, WidgetSettings.Labels[id], x + 14, rowY + 9, 12,
-                hovering ? ShellUi.Text : ShellUi.Fade(ShellUi.Text, 0.85f));
+                hovering || pressed ? ShellUi.Text : ShellUi.Fade(ShellUi.Text, 0.85f));
             var type = id;
             RegisterButton(new SKRect(x, rowY, x + width, rowY + rowH), () => { AddWidget(type); _addMenuOpen = false; });
             rowY += rowH;
@@ -2109,9 +2325,14 @@ public sealed class IslandShell
             var y = top + 30 + row * (rowHeight + 4);
             var rect = new SKRect(x, y, x + buttonWidth, y + rowHeight);
             var hovering = rect.Contains(new SKPoint((float)_cursorX, (float)_cursorY));
+            var pressed = IsPressed(rect);
             var selected = id == "quiet" && _quickQuietMode;
             FillRound(canvas, rect.Left, rect.Top, rect.Width, rect.Height, 9,
                 selected ? ShellUi.Accent : hovering ? ShellUi.Card : ShellUi.CardHover);
+            if (pressed)
+            {
+                FillRound(canvas, rect.Left, rect.Top, rect.Width, rect.Height, 9, PressVeil);
+            }
             TextKit.DrawCentered(canvas, ShellUi.Ellipsize(id == "quiet" && _quickQuietMode ? "Quiet on" : label, buttonWidth - 10, 10.5f, TextKit.Semibold),
                 rect.MidX, rect.MidY, 10.5f, selected ? ShellUi.OnAccent : ShellUi.Text, TextKit.Semibold);
             RegisterButton(rect, id == "quiet" ? ToggleQuickQuietMode : () => QuickActionRequested?.Invoke(id));
@@ -2152,7 +2373,11 @@ public sealed class IslandShell
     private void DrawClockWidget(SKCanvas canvas, float left, float top, float width)
     {
         var centerX = left + width / 2;
-        TextKit.DrawCentered(canvas, ClockText(CurrentSettings), centerX, top + 52, 30, ShellUi.Text, TextKit.Semibold);
+        // Display type wants negative tracking: at 30px the font's natural
+        // advances read too loose, and the clock is the biggest type on the
+        // island. -0.02em, the value large text wants.
+        TextKit.DrawCentered(canvas, ClockText(CurrentSettings), centerX, top + 52, 30,
+            ShellUi.Text, TextKit.Semibold, tracking: -0.6f);
         TextKit.DrawCentered(canvas, DateTime.Now.ToString("dddd, MMMM d"), centerX, top + 76, 12.5f, ShellUi.Fade(ShellUi.Muted, 1));
     }
 
@@ -2943,33 +3168,45 @@ public sealed class IslandShell
                 ShellUi.Fade(ShellUi.Stroke, 0.36));
             return;
         }
-        // The design frames every card with a translucent slate body and a
-        // cool edge; both radius and edge weight track this card's chosen scale.
+        // Every card is framed with a translucent graphite body and a paper
+        // edge; both radius and edge weight track this card's chosen scale.
         GlossyGlass.DrawCard(canvas, new SKRect(x, y, x + w, y + h), radius, Glass,
             strokeWidth: borderWidth);
     }
 
     private void DrawCardIconButton(SKCanvas canvas, float cx, float cy, string glyph, Action? action)
     {
-        var color = GlossySkin && _resolvedTheme.IsLight ? Col.Rgba(0x2D, 0x3A, 0x4C) : ShellUi.Text;
-        var hover = GlossySkin && _resolvedTheme.IsLight ? Col.Rgba(0xD1, 0xDE, 0xEF) : ShellUi.CardHover;
+        var color = GlossySkin && _resolvedTheme.IsLight ? Col.Rgba(0x2B, 0x25, 0x1E) : ShellUi.Text;
+        var hover = GlossySkin && _resolvedTheme.IsLight ? Col.Rgba(0xE7, 0xDF, 0xD1) : ShellUi.CardHover;
         var hovering = Math.Abs(_cursorX - cx) <= 16 && Math.Abs(_cursorY - cy) <= 16;
-        if (hovering) ShellUi.FillCircle(canvas, cx, cy, 15, hover);
-        ShellUi.DrawGlyph(canvas, glyph, cx, cy, 12.5f, hovering ? color : ShellUi.Fade(color, 0.82f));
-        if (action is not null) RegisterButton(new SKRect(cx - 15, cy - 15, cx + 15, cy + 15), action);
+        var bounds = new SKRect(cx - 15, cy - 15, cx + 15, cy + 15);
+        var pressed = action is not null && IsPressed(bounds);
+        var pressScale = pressed ? 0.94f : 1f;
+        if (hovering || pressed) ShellUi.FillCircle(canvas, cx, cy, 15 * pressScale, hover);
+        if (pressed) ShellUi.FillCircle(canvas, cx, cy, 15 * pressScale, PressVeil);
+        ShellUi.DrawGlyph(canvas, glyph, cx, cy, 12.5f * pressScale, hovering ? color : ShellUi.Fade(color, 0.82f));
+        if (action is not null) RegisterButton(bounds, action);
     }
 
     private void DrawIconButton(SKCanvas canvas, float cx, float cy, string glyph, Action? action)
     {
         var hovering = Math.Abs(_cursorX - cx) <= 16 && Math.Abs(_cursorY - cy) <= 16;
-        if (hovering)
+        var bounds = new SKRect(cx - 15, cy - 15, cx + 15, cy + 15);
+        var pressed = IsPressed(bounds);
+        // Compression, not a colour change. The hit area stays put, so nothing
+        // around the button moves while it is held.
+        var pressScale = pressed ? 0.94f : 1f;
+        if (hovering || pressed)
         {
-            ShellUi.FillCircle(canvas, cx, cy, 15, ShellUi.CardHover);
+            ShellUi.FillCircle(canvas, cx, cy, 15 * pressScale, ShellUi.CardHover);
+            if (pressed) ShellUi.FillCircle(canvas, cx, cy, 15 * pressScale, PressVeil);
         }
-        ShellUi.DrawGlyph(canvas, glyph, cx, cy, 12.5f, hovering ? ShellUi.Text : ShellUi.Fade(ShellUi.Text, 0.78f));
+        ShellUi.DrawGlyph(canvas, glyph, cx, cy, 12.5f * pressScale,
+            hovering || pressed ? ShellUi.Text : ShellUi.Fade(ShellUi.Text, 0.78f));
+
         if (action is not null)
         {
-            RegisterButton(new SKRect(cx - 15, cy - 15, cx + 15, cy + 15), action);
+            RegisterButton(bounds, action);
         }
     }
 
@@ -2993,8 +3230,21 @@ public sealed class IslandShell
     {
         var bg = selected ? ShellUi.Accent : ShellUi.CardHover;
         var fg = selected ? ShellUi.OnAccent : ShellUi.Text;
+        var pressed = IsPressed(new SKRect(left, cy - 14, left + w, cy + 14));
+        // A scale transform, not a resize: the chip compresses under the press
+        // while the row keeps its layout, so neighbours never shift.
+        canvas.Save();
+        if (pressed)
+        {
+            const float pressScale = 0.97f;
+            canvas.Translate(left + w / 2, cy);
+            canvas.Scale(pressScale);
+            canvas.Translate(-(left + w / 2), -cy);
+        }
         FillRound(canvas, left, cy - 14, w, 28, 14, bg);
+        if (pressed) FillRound(canvas, left, cy - 14, w, 28, 14, PressVeil);
         TextKit.DrawCentered(canvas, text, left + w / 2, cy, 11f, fg, TextKit.Semibold);
+        canvas.Restore();
     }
 
     /// <summary>The bottom seek bar: a display-only track unless the session
@@ -3166,6 +3416,38 @@ public sealed class IslandShell
     private SKRect ScreenRect(SKRect local) =>
         _buttonMap is { } map ? map.MapRect(local) : local;
 
+    /// <summary>Draw one block of controls in its own frame. Everything painted
+    /// inside is in that frame's coordinates, so the cursor is remapped into it
+    /// (hover) and the matrix is kept so registered buttons can be mapped back to
+    /// window space (hit-testing). Both are restored on the way out, including
+    /// when the drawing throws — one place to get this right instead of each
+    /// caller doing its own bookkeeping.</summary>
+    private void InControlFrame(SKCanvas canvas, Action draw)
+    {
+        var previousMap = _buttonMap;
+        var previousX = _cursorX;
+        var previousY = _cursorY;
+        _buttonMap = canvas.TotalMatrix;
+        if (canvas.TotalMatrix.TryInvert(out var inverse))
+        {
+            // Always from the window-space pointer, never from _cursorX: a nested
+            // frame would otherwise invert a value that is already local.
+            var local = inverse.MapPoint(new SKPoint((float)_pointerX, (float)_pointerY));
+            _cursorX = local.X;
+            _cursorY = local.Y;
+        }
+        try
+        {
+            draw();
+        }
+        finally
+        {
+            _buttonMap = previousMap;
+            _cursorX = previousX;
+            _cursorY = previousY;
+        }
+    }
+
     /// <summary>SMTC raises track-level events only on identity/play-state
     /// change, so extrapolate the position from when the snapshot arrived
     /// while the track keeps playing.</summary>
@@ -3195,22 +3477,31 @@ public sealed class IslandShell
     {
         if (_toasts.Count == 0) return;
         var (tx, _, tw) = ToastAnchor();
-        var y = (float)(_y + _h) + 14;
+        // Notifications hang below a top-edge island and above a docked one: a
+        // bottom-edge pill has the screen edge under it, not canvas, so the
+        // stack mirrors and grows upward from the pill instead.
+        var below = !BottomEdge;
+        var y = below ? (float)(_y + _h) + 14 : (float)_y - 14;
         foreach (var toast in _toasts.Take(3))
         {
             var opacity = toast.Opacity;
             if (opacity <= 0.02) continue;
             var alpha = Math.Min(1.0, opacity * 1.35);
-            var cardH = toast.Spec.Flourish ? 70f : 58f;
+            var cardH = ToastCardHeight(toast);
 
             // A notification materialises rather than fades: it arrives a
             // fraction small and a few DIPs high, then settles. Fading in place
             // reads as a picture appearing — which is exactly what the old
             // cards did — and loses the sense of a surface arriving.
-            var eased = Easings.EaseOutCubic(Math.Min(1, opacity));
+            // Reduced motion keeps the arrival on the same clock but drops the
+            // travel and the scale: a cross-fade rather than a materialise.
+            var eased = IslandMotion.ReducedMotion ? 1.0 : Easings.EaseOutCubic(Math.Min(1, opacity));
             var scale = 0.965f + 0.035f * (float)eased;
             var rise = (float)((1 - eased) * 8);
-            var card = new SKRect(tx, y - rise, tx + tw, y - rise + cardH);
+            // The arrival travels toward the island: downward when the card sits
+            // under it, upward when it sits over one.
+            var top = below ? y - rise : y - cardH + rise;
+            var card = new SKRect(tx, top, tx + tw, top + cardH);
 
             canvas.Save();
             canvas.Translate(card.MidX, card.MidY);
@@ -3259,7 +3550,7 @@ public sealed class IslandShell
             }
 
             canvas.Restore();
-            y += cardH + 10;
+            y += below ? cardH + 10 : -(cardH + 10);
         }
     }
 
@@ -3268,6 +3559,30 @@ public sealed class IslandShell
         var w = 300f;
         var x = (float)(_x + (_w - w) / 2);
         return (x, (float)(_y + _h), w);
+    }
+
+    /// <summary>How far the visible toast cards reach from the island: each card
+    /// DrawToasts will paint plus the gap between them. The drawing and the hover
+    /// keep-alive both read it, so the clickable band can never be bigger than
+    /// the cards in it (which would swallow desktop clicks) or smaller (which
+    /// would drop the panel while the pointer is on a card).</summary>
+    /// <summary>The height at which a toast card paints. Shared by the drawing
+    /// and the hover band so the clickable region cannot drift from the cards.</summary>
+    private static float ToastCardHeight(Toast toast) => toast.Spec.Flourish ? 70f : 58f;
+
+    private float ToastStackReach()
+    {
+        var reach = 0f;
+        foreach (var toast in _toasts.Take(3))
+        {
+            if (toast.Opacity <= 0.02) continue;
+            // The gap sits between cards, never after the last one: a trailing
+            // gap would be a strip of desktop that no card covers but that still
+            // swallows the click.
+            if (reach > 0) reach += 10f;
+            reach += ToastCardHeight(toast);
+        }
+        return reach;
     }
 
     // ---------------------------------------------------------- text helpers
@@ -3334,19 +3649,23 @@ public sealed class IslandShell
     {
         var text = MiniReadoutText(kind);
         if (text.Length == 0) return;
-        TextKit.Draw(canvas, text, x + 11, cy - 8, 10.5f,
-            ShellUi.Fade(ShellUi.Muted, 0.95), TextKit.Monospace);
+        // Full muted, not 95% of it: at 10.5px over a tinted body the extra
+        // 5% was enough to push the warmest skin under 4.5:1.
+        TextKit.Draw(canvas, text, x + 11, cy - 8, 10.5f, ShellUi.Muted, TextKit.Monospace);
     }
 
-    /// <summary>The four privacy-aware LED states from the legacy app: green on
-    /// a call, red while the mic is hot, blue on a call with the mic active,
-    /// otherwise the battery/charging colors (grey when fully idle).</summary>
+    /// <summary>The status dot answers one question at a time: a call owns the
+    /// light (its chip is already green), otherwise what is watching or
+    /// listening, and failing that charging, low battery, and finally the idle
+    /// paper accent.</summary>
     private Col LedColor()
     {
-        if (Call is { OnCall: true } && MicrophoneActive && CameraActive) return Col.Rgba(0xA7, 0x8B, 0xFA);
-        if (Call is { OnCall: true } && MicrophoneActive) return Col.Rgba(0x5B, 0xC8, 0xFF);
+        // A call owns the light outright — its chip is already green, and a
+        // mic is by definition hot, so mixing the two produced a colour that
+        // meant nothing. Outside a call the dot answers one question: what is
+        // watching or listening?
         if (Call is { OnCall: true }) return ShellUi.Ok;
-        if (MicrophoneActive && CameraActive) return Col.Rgba(0xA7, 0x8B, 0xFA);
+        if (MicrophoneActive && CameraActive) return Col.Rgba(0xA3, 0x92, 0xB0);
         if (MicrophoneActive) return ShellUi.Danger;
         if (CameraActive) return ShellUi.Warn;
         if (Battery.IsCharging) return ShellUi.Ok;
@@ -3370,6 +3689,12 @@ public sealed class IslandShell
         return "Idle";
     }
 
+    /// <summary>True when a point is on the status dot. The dot sits inside the
+    /// pill's hover rect, so the tooltip, its dwell and the expand gate all
+    /// need the same test.</summary>
+    private bool OverLed(double x, double y) =>
+        _ledCenter is { } led && Math.Abs(x - led.X) <= 12 && Math.Abs(y - led.Y) <= 12;
+
     /// <summary>The LED dot's center, mirroring the pill layout math so the
     /// hover tooltip can anchor to it.</summary>
     private (float X, float Y) LedCenter(SKRect rect)
@@ -3379,18 +3704,46 @@ public sealed class IslandShell
         return (x + 5, (float)(rect.Top + rect.Height / 2));
     }
 
-    private void DrawLedTooltip(SKCanvas canvas, float ledX, float ledY)
+    private void DrawLedTooltip(SKCanvas canvas, SKRect pill, float ledX, float ledY, double appear)
     {
+        appear = Math.Clamp(appear, 0, 1);
+        if (appear <= 0.01) return;
+
         var text = LedStateText();
         var w = TextKit.Measure(text, 10.5f, TextKit.Semibold) + 22;
         var h = 24f;
-        var x = ledX + 10;
-        var y = ledY + 10;
-        if (x + w > CanvasWidth - 4) x = (float)(CanvasWidth - w - 4);
-        if (y + h > CanvasHeight - 4) y = (float)(CanvasHeight - h - 4);
+        // Beside the capsule is the first choice: the tooltip stays for the
+        // whole hover, so it must not cover the row it describes — and the
+        // space under a top-docked pill belongs to notifications.
+        var x = pill.Left - w - 8;
+        var y = ledY - h / 2;
+        var maxX = (float)Math.Max(4, CanvasWidth - w - 4);
+        var maxY = (float)Math.Max(4, CanvasHeight - h - 4);
+        if (x < 4)
+        {
+            // No room on the left (a pill dragged to the edge, or a very narrow
+            // screen): hang it under the capsule — over it on a bottom dock —
+            // and flip above if the pill itself is near the bottom.
+            x = Math.Clamp(ledX - w / 2, 4, maxX);
+            y = BottomEdge ? pill.Top - h - 8 : pill.Bottom + 8;
+            if (y + h > CanvasHeight - 4) y = pill.Top - h - 8;
+        }
+        x = Math.Clamp(x, 4, maxX);
+        y = Math.Clamp(y, 4, maxY);
+
+        // It grows out of the dot it describes, not out of its own centre — a
+        // tooltip that appears from nowhere reads as a system notification.
+        // Reduced motion keeps the fade but drops the scaling.
+        var scale = IslandMotion.ReducedMotion ? 1.0 : 0.96 + 0.04 * appear;
+        canvas.Save();
+        canvas.Translate(ledX, ledY);
+        canvas.Scale((float)scale);
+        canvas.Translate(-ledX, -ledY);
         Material.DrawFloatingSurface(canvas, new SKRect(x, y, x + w, y + h),
-            Material.TooltipRadius, lift: 0.8f);
-        TextKit.DrawCentered(canvas, text, x + w / 2, y + h / 2, 10.5f, ShellUi.Text, TextKit.Semibold);
+            Material.TooltipRadius, alpha: appear, lift: 0.8f);
+        TextKit.DrawCentered(canvas, text, x + w / 2, y + h / 2, 10.5f,
+            ShellUi.Fade(ShellUi.Text, appear), TextKit.Semibold);
+        canvas.Restore();
     }
 
     private Vec2 CursorPoint => new(_cursorX, _cursorY);

@@ -24,8 +24,9 @@ public static class IslandDesign
     /// <summary>Reference compact pill: PILL_HEIGHT = 37.</summary>
     public const double PillHeight = 37;
 
-    /// <summary>The reference body colour. Tailwind's <c>bg-foreground</c> in a
-    /// dark palette is effectively black; a hair of blue keeps it from reading as
-    /// a hole punched in the desktop.</summary>
-    public static readonly SKColor Ink = new(0x0A, 0x0A, 0x0C);
+    /// <summary>The body colour, from the brand kit: a warm near-black. The
+    /// warmth (a little red, less blue) keeps the pill from reading as a hole
+    /// punched in the desktop — and is the difference between "ink" and the
+    /// blue-black that read as a gadget skin.</summary>
+    public static SKColor Ink => new(Brand.Ink.R, Brand.Ink.G, Brand.Ink.B);
 }

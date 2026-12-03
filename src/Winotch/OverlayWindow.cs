@@ -109,6 +109,9 @@ public sealed class OverlayWindow : Window, IDisposable
         Width = monitor.WidthDip;
         // Guard against zero or negative DPI scale to prevent division by zero
         Height = scale > 0.001 ? monitor.Bounds.Height / scale : monitor.Bounds.Height;
+        // The work area is the screen less whatever the taskbar takes on this
+        // monitor: a bottom-docked pill should rest above it, not behind it.
+        _shell.SetDockBottom(monitor.WorkAreaBottomDip - monitor.TopDip);
         _shell.ApplyTheme();
     }
 
@@ -207,6 +210,14 @@ public sealed class OverlayWindow : Window, IDisposable
         System.Windows.Media.CompositionTarget.Rendering -= OnFrame;
     }
 
+    /// <summary>A press whose pointer leaves the window never gets its release,
+    /// so drop it here rather than leaving a control stuck in its pressed look.</summary>
+    protected override void OnMouseLeave(MouseEventArgs e)
+    {
+        base.OnMouseLeave(e);
+        _shell.PointerUp();
+    }
+
     private void OnFrame(object? sender, EventArgs e)
     {
         if (IsVisible is false) return;
@@ -266,6 +277,9 @@ public sealed class OverlayWindow : Window, IDisposable
     {
         base.OnPreviewMouseLeftButtonDown(e);
         var point = e.GetPosition(_surface);
+        // Paint the press before knowing whether it is a click — the highlight
+        // has to exist in the same frame as the button going down.
+        _shell.PointerDown(point.X, point.Y);
         if (_shell.IsCollapsedPillAt(point.X, point.Y))
         {
             _dragActive = true;
@@ -349,6 +363,7 @@ public sealed class OverlayWindow : Window, IDisposable
     protected override void OnPreviewMouseLeftButtonUp(MouseButtonEventArgs e)
     {
         base.OnPreviewMouseLeftButtonUp(e);
+        _shell.PointerUp();
         var point = e.GetPosition(_surface);
         if (_seekDrag || _volumeDrag)
         {

@@ -1,3 +1,4 @@
+using System.Globalization;
 using SkiaSharp;
 
 namespace Winotch.Engine;
@@ -188,16 +189,55 @@ public static class TextKit
     }
 
     /// <summary>Draw text centered horizontally on centerX and vertically on
-    /// centerY (cap height centered, not full line box).</summary>
+    /// centerY (cap height centered, not full line box).
+    ///
+    /// <paramref name="tracking"/> is letter spacing in pixels. Tracking is a
+    /// size-dependent property of type — the same string drawn larger reads too
+    /// loose at the font's natural advances — so it is a per-call value here
+    /// rather than something baked into the face. Leave it at zero for anything
+    /// small: only display sizes are worth the per-glyph placement this costs.
+    /// </summary>
     public static void DrawCentered(SKCanvas canvas, string text, float centerX, float centerY,
-        float size, Col color, SKTypeface? face = null)
+        float size, Col color, SKTypeface? face = null, float tracking = 0)
     {
         if (string.IsNullOrEmpty(text)) return;
         using var paint = NewPaint(size, face ?? Regular, color);
         var metrics = paint.FontMetrics;
-        var width = paint.MeasureText(text);
         var baseline = centerY - (metrics.Ascent + metrics.Descent) / 2;
-        canvas.DrawText(text, centerX - width / 2, baseline, paint);
+
+        if (Math.Abs(tracking) < 0.01f)
+        {
+            var width = paint.MeasureText(text);
+            canvas.DrawText(text, centerX - width / 2, baseline, paint);
+            return;
+        }
+
+        // Place each glyph by hand so the tracking applies between letters but
+        // not after the last one, and centre the spaced string rather than the
+        // natural one. Text elements, not chars: a surrogate pair or a letter
+        // plus its combining mark is one glyph run, and drawing its halves
+        // separately would produce two broken marks.
+        var glyphs = new List<string>();
+        var walker = StringInfo.GetTextElementEnumerator(text);
+        while (walker.MoveNext()) glyphs.Add((string)walker.Current);
+
+        // Measure each element once and centre on their sum: the whole string's
+        // measure includes kerning that per-glyph placement does not, so using
+        // it here would bias the block a pixel or two off centre.
+        var widths = new float[glyphs.Count];
+        var total = tracking * (glyphs.Count - 1);
+        for (var i = 0; i < glyphs.Count; i++)
+        {
+            widths[i] = paint.MeasureText(glyphs[i]);
+            total += widths[i];
+        }
+
+        var x = centerX - total / 2;
+        for (var i = 0; i < glyphs.Count; i++)
+        {
+            canvas.DrawText(glyphs[i], x, baseline, paint);
+            x += widths[i] + tracking;
+        }
     }
 
     /// <summary>Draw text word-wrapped to maxWidth, starting at the top-left

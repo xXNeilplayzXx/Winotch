@@ -98,7 +98,7 @@ public sealed record AppearanceSettings
     public ThemeMode Theme { get; init; } = ThemeMode.Dark;
     public bool UseMonitorProfiles { get; init; }
     public AccentMode Accent { get; init; } = AccentMode.Default;
-    public string AccentHex { get; init; } = "#50D6FF";
+    public string AccentHex { get; init; } = Brand.DefaultAccentHex;
     public string Gradient { get; init; } = GradientSkin.None;
     public SurfaceMode Surface { get; init; } = SurfaceMode.Solid;
 
@@ -179,7 +179,7 @@ public sealed record AppearanceSettings
 
     public AppearanceSettings Normalize() => this with
     {
-        AccentHex = TryParseHex(AccentHex) ?? "#50D6FF",
+        AccentHex = TryParseHex(AccentHex) ?? Brand.DefaultAccentHex,
         Gradient = GradientSkin.IsKnown(Gradient) ? Gradient : GradientSkin.None,
         // Surface is authoritative; the legacy Glass flag migrates only when
         // no Surface was persisted (old settings files predate the enum).
@@ -200,7 +200,12 @@ public sealed record AppearanceSettings
         Width = Math.Clamp(Width, 150, 800),
         Height = Math.Clamp(Height, 30, 200),
         OffsetX = Math.Clamp(OffsetX, -600, 600),
-        OffsetY = Math.Clamp(OffsetY, 0, 400),
+        // Vertical offsets are signed. A top-docked pill only ever moves down
+        // from its resting spot, but a bottom-docked one is dragged upward, and
+        // that is negative — clamping it to zero snapped the pill back to the
+        // dock every time settings were reloaded. The live geometry already
+        // keeps the pill on screen, so this only has to bound a hand-edited file.
+        OffsetY = Math.Clamp(OffsetY, -4000, 4000),
         CustomIdleText = CustomIdleText ?? "",
         DisplayDeviceName = DisplayDeviceName ?? "",
     };
@@ -273,38 +278,48 @@ public static class GradientSkin
     public static readonly string[] Known =
         { None, Sunset, Ocean, Aurora, Candy, Graphite, Peach, Mint, Berry, Midnight, Forest };
 
+    // Names, not SKUs: each is a place the light could be, so choosing one feels
+    // like picking a mood rather than installing a skin. The ids are stable
+    // because they are persisted; only the labels changed with the brand.
     public static readonly Dictionary<string, string> Labels = new()
     {
         [None] = "None",
-        [Sunset] = "Sunset",
-        [Ocean] = "Ocean",
-        [Aurora] = "Aurora",
-        [Candy] = "Candy",
-        [Graphite] = "Graphite",
-        [Peach] = "Peach",
-        [Mint] = "Mint",
-        [Berry] = "Berry",
-        [Midnight] = "Midnight",
-        [Forest] = "Forest",
+        [Sunset] = "Dusk",
+        [Ocean] = "Tide",
+        [Aurora] = "Haze",
+        [Candy] = "Rose",
+        [Graphite] = "Slate",
+        [Peach] = "Sand",
+        [Mint] = "Sage",
+        [Berry] = "Plum",
+        [Midnight] = "Ink",
+        [Forest] = "Moss",
     };
 
     public static bool IsKnown(string? id) =>
         !string.IsNullOrWhiteSpace(id) && Known.Contains(id);
 
-    /// <summary>Three translucent stops (start / mid / end) plus an overall
-    /// intensity multiplier, drawn as a diagonal wash over the island body.</summary>
+    /// <summary>Three translucent stops (start / mid / end), drawn as a diagonal
+    /// wash over the island body.
+    ///
+    /// These are tints, not paints. Each stop is a low-chroma version of its
+    /// hue at roughly a third opacity: below a quarter they collapse into "the
+    /// same slightly-warmer black" on an ink body, and above a half they stop
+    /// being a tint. At this weight the ink stays the loudest thing on the
+    /// surface, type keeps its contrast, and the ten still name ten different
+    /// lights — warm/cool, green/violet — without looking like a 2009 skin.</summary>
     public static (byte R, byte G, byte B, double Alpha)[] Stops(string id) => id switch
     {
-        Sunset => new[] { ((byte)255, (byte)122, (byte)89, 0.20), ((byte)239, (byte)68, (byte)68, 0.06), ((byte)168, (byte)85, (byte)247, 0.10) },
-        Ocean => new[] { ((byte)14, (byte)165, (byte)233, 0.18), ((byte)37, (byte)99, (byte)235, 0.06), ((byte)6, (byte)182, (byte)212, 0.10) },
-        Aurora => new[] { ((byte)16, (byte)185, (byte)129, 0.16), ((byte)37, (byte)99, (byte)235, 0.05), ((byte)139, (byte)92, (byte)246, 0.09) },
-        Candy => new[] { ((byte)236, (byte)72, (byte)153, 0.18), ((byte)168, (byte)85, (byte)247, 0.06), ((byte)59, (byte)130, (byte)246, 0.09) },
-        Graphite => new[] { ((byte)148, (byte)163, (byte)184, 0.12), ((byte)100, (byte)116, (byte)139, 0.05), ((byte)71, (byte)85, (byte)105, 0.10) },
-        Peach => new[] { ((byte)255, (byte)183, (byte)77, 0.20), ((byte)255, (byte)107, (byte)107, 0.07), ((byte)236, (byte)72, (byte)153, 0.08) },
-        Mint => new[] { ((byte)52, (byte)211, (byte)153, 0.16), ((byte)16, (byte)185, (byte)129, 0.06), ((byte)45, (byte)212, (byte)191, 0.10) },
-        Berry => new[] { ((byte)168, (byte)85, (byte)247, 0.20), ((byte)236, (byte)72, (byte)153, 0.08), ((byte)99, (byte)102, (byte)241, 0.10) },
-        Midnight => new[] { ((byte)51, (byte)65, (byte)92, 0.22), ((byte)30, (byte)41, (byte)59, 0.08), ((byte)71, (byte)85, (byte)105, 0.12) },
-        Forest => new[] { ((byte)22, (byte)101, (byte)52, 0.18), ((byte)45, (byte)212, (byte)191, 0.05), ((byte)16, (byte)185, (byte)129, 0.10) },
+        Sunset => new[] { ((byte)198, (byte)118, (byte)92, 0.36), ((byte)150, (byte)86, (byte)102, 0.21), ((byte)110, (byte)88, (byte)120, 0.27) },
+        Ocean => new[] { ((byte)96, (byte)124, (byte)150, 0.36), ((byte)64, (byte)84, (byte)104, 0.21), ((byte)84, (byte)104, (byte)110, 0.27) },
+        Aurora => new[] { ((byte)104, (byte)134, (byte)126, 0.36), ((byte)72, (byte)92, (byte)112, 0.21), ((byte)120, (byte)108, (byte)138, 0.27) },
+        Candy => new[] { ((byte)168, (byte)110, (byte)120, 0.36), ((byte)124, (byte)96, (byte)124, 0.21), ((byte)96, (byte)96, (byte)124, 0.27) },
+        Graphite => new[] { ((byte)140, (byte)134, (byte)124, 0.38), ((byte)100, (byte)96, (byte)90, 0.23), ((byte)76, (byte)73, (byte)68, 0.29) },
+        Peach => new[] { ((byte)184, (byte)150, (byte)110, 0.36), ((byte)150, (byte)112, (byte)88, 0.21), ((byte)122, (byte)98, (byte)92, 0.27) },
+        Mint => new[] { ((byte)122, (byte)146, (byte)124, 0.36), ((byte)88, (byte)112, (byte)102, 0.21), ((byte)80, (byte)100, (byte)96, 0.27) },
+        Berry => new[] { ((byte)128, (byte)104, (byte)140, 0.36), ((byte)102, (byte)84, (byte)112, 0.21), ((byte)84, (byte)76, (byte)102, 0.27) },
+        Midnight => new[] { ((byte)78, (byte)84, (byte)96, 0.40), ((byte)52, (byte)56, (byte)66, 0.24), ((byte)64, (byte)60, (byte)54, 0.29) },
+        Forest => new[] { ((byte)96, (byte)116, (byte)88, 0.36), ((byte)72, (byte)92, (byte)72, 0.21), ((byte)60, (byte)78, (byte)66, 0.27) },
         _ => Array.Empty<(byte, byte, byte, double)>(),
     };
 }
@@ -470,10 +485,13 @@ public enum ClockLayout { Standard, Stacked }
 /// (the screen clips the pill's top cap), Island floats below it.</summary>
 public enum NotchStyle { Notch, Island }
 
-/// <summary>Which edge the pill hangs from. Top keeps the horizontal pill;
-/// Left / Right rotate it 90 degrees into a slim vertical capsule that hugs
-/// that side of the screen.</summary>
-public enum PillEdge { Top, Left, Right }
+/// <summary>Which edge the pill hangs from. Top and Bottom keep the horizontal
+/// pill and differ in which way the panel grows; Left / Right rotate it 90
+/// degrees into a slim vertical capsule that hugs that side of the screen.
+///
+/// Bottom is appended, not inserted: settings.json stores this as its number,
+/// so renumbering would turn every saved Left into a Bottom.</summary>
+public enum PillEdge { Top, Left, Right, Bottom }
 
 /// <summary>The character of the notch's expand / collapse animation.</summary>
 public enum ExpandDirection { Vertical, Horizontal }

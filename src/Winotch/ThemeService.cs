@@ -16,26 +16,32 @@ public sealed record ShellTheme(
     Col Text, Col Muted, Col Accent, Col Ok, Col Warn, Col Danger, Col Hairline,
     bool IsLight)
 {
+    // Warm graphite, paper type, and state-only colour. The surfaces sit close
+    // together on purpose: hierarchy comes from type and spacing, not from a
+    // stack of increasingly blue greys. Ok/Warn/Danger are desaturated so a
+    // status light reads as information rather than as an arcade LED.
     public static ShellTheme Dark { get; } = new(
-        Col.Rgba(0x1A, 0x1D, 0x24), Col.Rgba(0x10, 0x12, 0x17),
-        Col.Rgba(0x1E, 0x22, 0x2A), Col.Rgba(0x26, 0x2B, 0x34),
-        Col.Rgba(0x2E, 0x34, 0x40), Col.Rgba(0xF2, 0xF4, 0xF8),
-        Col.Rgba(0x9C, 0xA5, 0xB4), Col.Rgba(0x50, 0xD6, 0xFF),
-        Col.Rgba(0x32, 0xD7, 0x4B), Col.Rgba(0xFF, 0xB0, 0x4A),
-        Col.Rgba(0xFF, 0x6B, 0x6B), Col.Rgba(0x25, 0x29, 0x31), false);
+        Col.Rgba(0x1B, 0x18, 0x14), Col.Rgba(0x14, 0x11, 0x10),
+        Col.Rgba(0x22, 0x1E, 0x19), Col.Rgba(0x2B, 0x26, 0x1F),
+        Col.Rgba(0x3B, 0x34, 0x2B), Col.Rgba(0xF4, 0xEF, 0xE6),
+        // Lifted until 10.5px muted type clears 4.5:1 on every gradient tint,
+        // including the warm Sand (4.8:1). Still plainly quieter than text.
+        Col.Rgba(0xBD, 0xB5, 0xA8), Brand.Accent,
+        Col.Rgba(0x7F, 0xA8, 0x82), Col.Rgba(0xD2, 0xA0, 0x5F),
+        Col.Rgba(0xD4, 0x76, 0x6A), Col.Rgba(0x2A, 0x25, 0x1F), false);
 
     public static ShellTheme Light { get; } = new(
-        Col.Rgba(0xF3, 0xF5, 0xF9), Col.Rgba(0xE6, 0xEA, 0xF1),
-        Col.Rgba(0xFF, 0xFF, 0xFF), Col.Rgba(0xE8, 0xEC, 0xF3),
-        Col.Rgba(0xC9, 0xD1, 0xDD), Col.Rgba(0x14, 0x19, 0x22),
-        Col.Rgba(0x5E, 0x6B, 0x7E), Col.Rgba(0x00, 0x78, 0xD4),
-        Col.Rgba(0x0E, 0x8A, 0x5F), Col.Rgba(0xB4, 0x6A, 0x00),
-        Col.Rgba(0xC4, 0x2B, 0x1C), Col.Rgba(0xD9, 0xDE, 0xE6), true);
+        Col.Rgba(0xF7, 0xF3, 0xEA), Col.Rgba(0xED, 0xE7, 0xDB),
+        Col.Rgba(0xFF, 0xFD, 0xF8), Col.Rgba(0xF1, 0xEB, 0xDF),
+        Col.Rgba(0xD5, 0xCC, 0xBC), Col.Rgba(0x1B, 0x17, 0x12),
+        Col.Rgba(0x6C, 0x64, 0x58), Brand.Ink,
+        Col.Rgba(0x3F, 0x73, 0x50), Col.Rgba(0x8A, 0x5F, 0x20),
+        Col.Rgba(0xA6, 0x45, 0x3A), Col.Rgba(0xE4, 0xDC, 0xCD), true);
 
     /// <summary>Foreground color with the stronger contrast against the current accent.</summary>
-    public Col OnAccent => ContrastRatio(Col.White, Accent) >= ContrastRatio(new Col(0x06, 0x13, 0x1A), Accent)
+    public Col OnAccent => ContrastRatio(Col.White, Accent) >= ContrastRatio(Brand.OnPaper, Accent)
         ? Col.White
-        : new Col(0x06, 0x13, 0x1A);
+        : Brand.OnPaper;
 
     public Color WpfOnAccent => FromCol(OnAccent);
 
@@ -106,15 +112,11 @@ public static class ThemeResources
         var resources = Application.Current?.Resources;
         if (resources is null) return;
 
-        resources["NotchBlack"] = Brush(Col.Black);
         resources["NotchPanel"] = Brush(theme.PanelTop);
         resources["NotchPanelRaised"] = Brush(theme.Card);
         resources["NotchPanelHover"] = Brush(theme.CardHover);
         resources["NotchStroke"] = Brush(theme.Stroke);
         resources["NotchAccent"] = Brush(theme.Accent);
-        // The same accent as a Color, for the effects that take one directly —
-        // the settings LED's glow is the island's own halo, not a drop shadow.
-        resources["NotchAccentColor"] = FromCol(theme.Accent);
         resources["NotchOk"] = Brush(theme.Ok);
         resources["NotchDanger"] = Brush(theme.Danger);
         resources["NotchText"] = Brush(theme.Text);
@@ -241,12 +243,18 @@ public sealed class FakeWindowsThemeSource : IWindowsThemeSource
 /// timer so System/Folow-Os themes track Windows live.</summary>
 public sealed class ThemeService
 {
-    public const string DefaultAccentHex = "#50D6FF";
-    public const string LightDefaultAccentHex = "#0078D4";
+    public const string DefaultAccentHex = Brand.DefaultAccentHex;
+    public const string LightDefaultAccentHex = Brand.LightDefaultAccentHex;
 
+    // A curated range of quiet tones. Every one is low-chroma enough to sit on
+    // the warm surfaces without turning the pill into a toy. The first is the
+    // brand paper; the light theme's ink default comes from the theme rather
+    // than this list (a near-black swatch would vanish on a dark panel), and
+    // "Follow Windows accent" is always there for the system colour instead.
     private static readonly string[] Swatches =
     {
-        DefaultAccentHex, "#0078D4", "#32D74B", "#FFB04A", "#FF6B6B", "#FF4FB2", "#A78BFA", "#8A8FA3",
+        Brand.DefaultAccentHex,
+        "#C08563", "#8FA98C", "#8FA6BE", "#A392B0", "#8E8B84", "#7FA0C8",
     };
 
     private readonly IWindowsThemeSource _os;

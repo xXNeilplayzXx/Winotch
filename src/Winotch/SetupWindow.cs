@@ -275,11 +275,10 @@ public sealed class SetupWindow : Window
     {
         var heading = new TextBlock
         {
-            Text = "QUICK PREFERENCES",
-            FontSize = 10,
+            Text = "Quick preferences",
+            FontSize = 10.5,
             FontWeight = FontWeights.SemiBold,
             Foreground = DialogUi.Muted,
-            FontFamily = new FontFamily("Consolas, Courier New"),
             Margin = new Thickness(4, 0, 0, 6),
         };
         var hint = new TextBlock
@@ -337,11 +336,10 @@ public sealed class SetupWindow : Window
     {
         var text = new TextBlock
         {
-            Text = label.ToUpperInvariant(),
-            FontSize = 10,
+            Text = label,
+            FontSize = 10.5,
             FontWeight = FontWeights.SemiBold,
             Foreground = DialogUi.Muted,
-            FontFamily = new FontFamily("Consolas, Courier New"),
             Margin = new Thickness(4, 0, 0, 6),
         };
         var wrap = new WrapPanel { Margin = new Thickness(4, 0, 4, 14) };
@@ -401,11 +399,10 @@ public sealed class SetupWindow : Window
     {
         var text = new TextBlock
         {
-            Text = "LAUNCHER APPS",
-            FontSize = 10,
+            Text = "Launcher apps",
+            FontSize = 10.5,
             FontWeight = FontWeights.SemiBold,
             Foreground = DialogUi.Muted,
-            FontFamily = new FontFamily("Consolas, Courier New"),
             Margin = new Thickness(4, 0, 0, 6),
         };
 
@@ -609,11 +606,10 @@ public sealed class SetupWindow : Window
     {
         var text = new TextBlock
         {
-            Text = "WIDGETS",
-            FontSize = 10,
+            Text = "Widgets",
+            FontSize = 10.5,
             FontWeight = FontWeights.SemiBold,
             Foreground = DialogUi.Muted,
-            FontFamily = new FontFamily("Consolas, Courier New"),
             Margin = new Thickness(4, 0, 0, 6),
         };
         var list = new StackPanel { Margin = new Thickness(4, 0, 4, 0) };

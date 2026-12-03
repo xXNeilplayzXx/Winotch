@@ -11,8 +11,10 @@ public readonly record struct ToastSpec(
 /// shell below the shell geometry; never resizes an OS window.</summary>
 public sealed class Toast
 {
-    private const double FadeIn = 0.16;
-    private const double FadeOut = 0.30;
+    // Arrival is a materialise; dismissal is the system answering. Like the
+    // panel's morph, the way out is faster than the way in.
+    private const double FadeIn = 0.22;
+    private const double FadeOut = 0.16;
 
     private double _age;
 

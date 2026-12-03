@@ -68,6 +68,16 @@ public sealed class Hud
     public void Tick(double deltaTime)
     {
         _timeline.Tick(deltaTime);
-        Fill = Math.Clamp(_level.Step(deltaTime, Spec.Level01), 0, 1);
+        var target = Math.Clamp(Spec.Level01, 0, 1);
+        if (IslandMotion.ReducedMotion)
+        {
+            // A bar sliding under the reading is motion for its own sake: with
+            // motion turned down it reports the level directly, which is the
+            // same change without the travel.
+            _level.Snap(target);
+            Fill = target;
+            return;
+        }
+        Fill = Math.Clamp(_level.Step(deltaTime, target), 0, 1);
     }
 }

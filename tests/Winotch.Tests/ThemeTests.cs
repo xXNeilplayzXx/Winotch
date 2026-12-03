@@ -42,8 +42,8 @@ public class ThemeTests
 
     [Theory]
     [InlineData("#0078D4", 255, 255, 255)]
-    [InlineData("#50D6FF", 6, 19, 26)]
-    [InlineData("#FF8800", 6, 19, 26)]
+    [InlineData("#50D6FF", 0x17, 0x13, 0x0F)]
+    [InlineData("#FF8800", 0x17, 0x13, 0x0F)]
     [InlineData("#112233", 255, 255, 255)]
     public void ShellTheme_OnAccent_SelectsHigherContrastForeground(string accentHex, byte r, byte g, byte b)
     {
@@ -154,9 +154,9 @@ public class ThemeTests
     [Theory]
     [InlineData("#ff8800", "#FF8800")]
     [InlineData("FF8800", "#FF8800")]
-    [InlineData("garbage", "#50D6FF")] // invalid -> default
+    [InlineData("garbage", Brand.DefaultAccentHex)] // invalid -> the brand default
     [InlineData("#11223344", "#112233")] // 8-digit hex keeps RGB, drops alpha
-    [InlineData(null, "#50D6FF")]
+    [InlineData(null, Brand.DefaultAccentHex)]
     public void ParseHex_Normalizes(string? input, string expected)
     {
         var parsed = ThemeService.ParseHex(input);
@@ -181,7 +181,7 @@ public class ThemeTests
         Assert.Equal(150, normalized.Width);
         Assert.Equal(200, normalized.Height);
         Assert.Equal(GradientSkin.None, normalized.Gradient);
-        Assert.Equal("#50D6FF", normalized.AccentHex);
+        Assert.Equal(Brand.DefaultAccentHex, normalized.AccentHex);
     }
 
     [Fact]

@@ -5,6 +5,8 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Threading;
 using Winotch.Engine;
 
 namespace Winotch;
@@ -66,7 +68,16 @@ public partial class SettingsWindow : Window
                 .Select(id => id!), StringComparer.OrdinalIgnoreCase);
         InitializeComponent();
         VersionText.Text = AssemblyVersion();
+        _smoothScroll = new SmoothScroll(ContentScroll);
+        ContentScroll.ScrollChanged += (_, _) => UpdateScrollEdge();
         BuildSections();
+        // The rail opens on the section last used; a stale id in the saved list
+        // falls back to the first section.
+        var savedSection = _openSections.FirstOrDefault();
+        SelectSection(savedSection is not null && _panes.ContainsKey(savedSection)
+                ? savedSection
+                : _panes.Keys.First(),
+            remember: false);
         BuildFooterActions();
         _settings.Changed += OnSettingsChanged;
         Closed += (_, _) => _settings.Changed -= OnSettingsChanged;
@@ -87,8 +98,7 @@ public partial class SettingsWindow : Window
             }
             UpdateSettings(_ => WinotchSettings.Defaults);
             _openSections.Clear();
-            ClearSections();
-            BuildSections();
+            RebuildSections();
         };
         var factory = DialogUi.Button("Factory reset…", danger: true);
         factory.Click += (_, _) =>
@@ -113,8 +123,7 @@ public partial class SettingsWindow : Window
             {
                 _lastMonitorProfiles = settings.MonitorProfiles;
                 _lastProfilesEnabled = settings.Appearance.UseMonitorProfiles;
-                ClearSections();
-                BuildSections();
+                RebuildSections();
             }
         });
     }
@@ -170,15 +179,46 @@ public partial class SettingsWindow : Window
         SetBrush("NotchOnAccent", theme.WpfOnAccent);
         SetBrush("NotchOk", theme.WpfOk);
         SetBrush("NotchDanger", theme.WpfDanger);
+        // The fade is painted in the pane's own colour, so a live theme change
+        // has to repaint it or a scrolled pane keeps the old sheet's tint.
+        UpdateScrollEdge();
+
         if (rebuild)
         {
-            ClearSections();
-            BuildSections();
+            RebuildSections();
         }
     }
 
     private static void SetBrush(string key, Color color) =>
         Application.Current.Resources[key] = new SolidColorBrush(color);
+
+    /// <summary>Scroll edge effect: once something is scrolled away above the
+    /// pane, the top of the list dissolves into the sheet instead of being cut
+    /// off by a hard line. It is the pane's own colour fading out, so it follows
+    /// the theme; at rest there is nothing above, so nothing fades.</summary>
+    private Color _scrollEdgeColor;
+    private Brush? _scrollEdgeBrush;
+
+    private void UpdateScrollEdge()
+    {
+        if (ContentScroll.VerticalOffset <= 0.5)
+        {
+            ScrollEdge.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        var color = (FindResource("NotchPanel") as SolidColorBrush)?.Color ?? Colors.Transparent;
+        if (_scrollEdgeBrush is null || color != _scrollEdgeColor)
+        {
+            // One brush per theme colour: this runs on every scroll event, and
+            // rebuilding it there would churn a brush per frame of the glide.
+            _scrollEdgeColor = color;
+            _scrollEdgeBrush = new LinearGradientBrush(
+                color, Color.FromArgb(0, color.R, color.G, color.B), 90);
+            ScrollEdge.Background = _scrollEdgeBrush;
+        }
+        ScrollEdge.Visibility = Visibility.Visible;
+    }
 
     private Border _opacityRow = null!;
     private Border _blurRow = null!;
@@ -290,7 +330,8 @@ public partial class SettingsWindow : Window
             MakeChoiceRow("Gradient", "A background skin over the island body",
                 GradientSkin.Known.Select(g => (g, GradientSkin.Labels[g])).ToArray(),
                 s.Appearance.Gradient,
-                v => UpdateAppearance(x => x with { Gradient = v })),
+                v => UpdateAppearance(x => x with { Gradient = v }),
+                swatch: GradientSwatch),
             MakeChoiceRow("Surface", "Glass is translucent; Acrylic is heavier blur with an accent frost; Solid is opaque",
                 new[]
                 {
@@ -389,8 +430,9 @@ public partial class SettingsWindow : Window
                 }),
             defaultMiniWidgetRow,
             _customIdleRow,
-            MakeChoiceRow("Edge attachment", "Top = the usual pill; Left / Right rotate it vertically onto that edge",
-                new[] { ("top", "Top"), ("left", "Left"), ("right", "Right") },
+            MakeChoiceRow("Edge attachment",
+                "Top = the usual pill; Bottom docks it to the lower edge; Left / Right rotate it vertically onto that edge",
+                new[] { ("top", "Top"), ("bottom", "Bottom"), ("left", "Left"), ("right", "Right") },
                 EdgeKey(s.General.Edge),
                 v =>
                 {
@@ -523,6 +565,7 @@ public partial class SettingsWindow : Window
 
     private static string EdgeKey(PillEdge edge) => edge switch
     {
+        PillEdge.Bottom => "bottom",
         PillEdge.Left => "left",
         PillEdge.Right => "right",
         _ => "top",
@@ -530,6 +573,7 @@ public partial class SettingsWindow : Window
 
     private static PillEdge ParseEdge(string value) => value switch
     {
+        "bottom" => PillEdge.Bottom,
         "left" => PillEdge.Left,
         "right" => PillEdge.Right,
         _ => PillEdge.Top,
@@ -607,6 +651,41 @@ public partial class SettingsWindow : Window
     private readonly Dictionary<string, FrameworkElement> _panes = new();
     private readonly Dictionary<string, Border> _navItems = new();
     private string? _activeSection;
+
+    private SmoothScroll? _smoothScroll;
+
+    /// <summary>Rebuild the rail and the panes while holding the reader's place.
+    ///
+    /// The rows are recreated from scratch because they capture theme brushes as
+    /// they are built — that is the only reason a rebuild exists. Doing it with
+    /// no memory is what dropped the pane back to the top: selecting a setting
+    /// moved the page under you. So the section is selected again and the offset
+    /// is restored once the new rows have been measured.
+    /// </summary>
+    private void RebuildSections()
+    {
+        var section = _activeSection;
+        var offset = ContentScroll.VerticalOffset;
+        _smoothScroll?.Cancel();
+
+        ClearSections();
+        BuildSections();
+        if (section is not null) SelectSection(section, remember: false);
+
+        RestoreScroll(offset);
+    }
+
+    /// <summary>Put the pane back where it was. Deferred to Loaded priority, by
+    /// which point the rebuilt rows have been measured — before that the extent
+    /// is still the old one, so the offset would clamp against the wrong height.
+    /// Clamped because the new pane can be shorter than the old one.</summary>
+    private void RestoreScroll(double offset)
+    {
+        if (offset <= 0.5) return;
+        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
+            ContentScroll.ScrollToVerticalOffset(
+                Math.Min(offset, ContentScroll.ScrollableHeight))));
+    }
 
     /// <summary>Tear the rail and the panes down together, so a rebuild — theme
     /// change, monitor switch, reset — never leaves a stale nav item behind.</summary>
@@ -712,17 +791,16 @@ public partial class SettingsWindow : Window
             Background = Brushes.Transparent,
             Child = label,
         };
-        item.MouseLeftButtonUp += (_, _) => SelectSection(id, remember: true);
+        PressScale(item);
+        item.MouseLeftButtonUp += (_, _) =>
+        {
+            SelectSection(id, remember: true);
+            // A wheel glide still running would drag the new pane back down.
+            _smoothScroll?.Cancel();
+            ContentScroll.ScrollToTop();
+        };
         NavRail.Children.Add(item);
         _navItems[id] = item;
-
-        // The saved section is restored as soon as it is registered; until then
-        // the first section registered holds the pane.
-        var restore = _openSections.FirstOrDefault();
-        if (_activeSection is null || id == restore)
-        {
-            SelectSection(id, remember: false);
-        }
     }
 
     /// <summary>Swap the pane and move the ink. The active item inverts to the
@@ -752,8 +830,6 @@ public partial class SettingsWindow : Window
                 text.FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal;
             }
         }
-
-        ContentScroll.ScrollToTop();
 
         // Building the window must never write settings, so only a real click
         // persists the choice.
@@ -840,6 +916,46 @@ public partial class SettingsWindow : Window
     }
 
     // --------------------------------------------------------------- rows
+
+    /// <summary>Press feedback for a hand-built control. WPF's own buttons get
+    /// this from <c>IsPressed</c>; these are Borders and panels with no such
+    /// state, so the surface compresses on press and eases back on release — or
+    /// when the pointer leaves, which is the cancel gesture.</summary>
+    private static void PressScale(UIElement element)
+    {
+        // Compress the row instead of fading it. Dimming the whole element
+        // dims its label too, which reads as "disabled" for as long as the
+        // button is held; 0.98 is enough movement to feel heard at list size.
+        var scale = new ScaleTransform(1, 1);
+        element.RenderTransform = scale;
+        element.RenderTransformOrigin = new Point(0.5, 0.5);
+
+        void Press()
+        {
+            // Cancel any release still running, so a quick second press starts
+            // from full size instead of inheriting the easing mid-flight.
+            scale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+            scale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+            scale.ScaleX = 0.98;
+            scale.ScaleY = 0.98;
+        }
+
+        // Press is instant (feedback has to land with the pointer); release is
+        // eased. 120ms is the short end of the 100–160ms press band — the row
+        // is small, so the distance is 2% and a longer curve reads as lag.
+        void Release()
+        {
+            var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+            scale.BeginAnimation(ScaleTransform.ScaleXProperty,
+                new DoubleAnimation(1, TimeSpan.FromMilliseconds(120)) { EasingFunction = ease });
+            scale.BeginAnimation(ScaleTransform.ScaleYProperty,
+                new DoubleAnimation(1, TimeSpan.FromMilliseconds(120)) { EasingFunction = ease });
+        }
+
+        element.PreviewMouseLeftButtonDown += (_, _) => Press();
+        element.PreviewMouseLeftButtonUp += (_, _) => Release();
+        element.MouseLeave += (_, _) => Release();
+    }
 
     /// <summary>A setting with a label/sub header and a custom control below
     /// (chips, sliders, swatches).</summary>
@@ -1002,6 +1118,7 @@ public partial class SettingsWindow : Window
                 Cursor = Cursors.Hand,
                 Child = text,
             };
+            PressScale(chip);
             chip.MouseLeftButtonUp += (_, _) =>
             {
                 mode = value;
@@ -1094,6 +1211,7 @@ public partial class SettingsWindow : Window
                     },
                 };
                 var deviceName = monitor.DeviceName;
+                PressScale(button);
                 button.MouseLeftButtonUp += (_, _) => onPicked(deviceName);
                 map.Children.Add(button);
             }
@@ -1206,6 +1324,7 @@ public partial class SettingsWindow : Window
                 Cursor = Cursors.Hand,
                 Child = text,
             };
+            PressScale(chip);
             chip.MouseLeftButtonUp += (_, _) => ApplyPreset(id);
             chips.Add(chip);
             chipLabels.Add(text);
@@ -1313,8 +1432,30 @@ public partial class SettingsWindow : Window
         return MakeSettingRow(label, sub, box);
     }
 
+    /// <summary>The gradient's own stops at full strength, as a brush for a
+    /// chip's colour dot — the island shows it at a fraction of this, but a
+    /// thumbnail at that weight would be indistinguishable from the panel.</summary>
+    private static Brush? GradientSwatch(string id)
+    {
+        var stops = GradientSkin.Stops(id);
+        if (stops.Length < 2) return null;
+
+        var brush = new LinearGradientBrush
+        {
+            StartPoint = new Point(0, 0),
+            EndPoint = new Point(1, 1),
+        };
+        for (var i = 0; i < stops.Length; i++)
+        {
+            var (r, g, b, _) = stops[i];
+            brush.GradientStops.Add(new GradientStop(
+                Color.FromRgb(r, g, b), (double)i / (stops.Length - 1)));
+        }
+        return brush;
+    }
+
     private Border MakeChoiceRow(string label, string sub, IReadOnlyList<(string Value, string Label)> options,
-        string current, Action<string> onChanged)
+        string current, Action<string> onChanged, Func<string, Brush?>? swatch = null)
     {
         var wrap = new WrapPanel { Margin = new Thickness(10, 4, 8, 8) };
         var chips = new List<Border>();
@@ -1337,14 +1478,33 @@ public partial class SettingsWindow : Window
         foreach (var (value, optionLabel) in options)
         {
             var text = new TextBlock { Text = optionLabel, FontSize = 11.5, FontWeight = FontWeights.SemiBold };
+            FrameworkElement content = text;
+            if (swatch?.Invoke(value) is { } dot)
+            {
+                var line = new StackPanel { Orientation = Orientation.Horizontal };
+                line.Children.Add(new Border
+                {
+                    Width = 10,
+                    Height = 10,
+                    CornerRadius = new CornerRadius(5),
+                    Background = dot,
+                    BorderBrush = (Brush)FindResource("NotchStroke"),
+                    BorderThickness = new Thickness(1),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(0, 0, 6, 0),
+                });
+                line.Children.Add(text);
+                content = line;
+            }
             var chip = new Border
             {
                 CornerRadius = new CornerRadius(8),
                 Padding = new Thickness(11, 4, 11, 4),
                 Margin = new Thickness(0, 0, 6, 6),
                 Cursor = Cursors.Hand,
-                Child = text,
+                Child = content,
             };
+            PressScale(chip);
             chip.MouseLeftButtonUp += (_, _) =>
             {
                 current = value;
@@ -1426,6 +1586,7 @@ public partial class SettingsWindow : Window
                 },
             };
             var fontId = id;
+            PressScale(tile);
             tile.MouseLeftButtonUp += (_, _) =>
             {
                 current = fontId;
@@ -1596,6 +1757,7 @@ public partial class SettingsWindow : Window
                 Margin = new Thickness(0, 0, 6, 6),
                 Cursor = Cursors.Hand,
             };
+            PressScale(swatch);
             swatch.MouseLeftButtonUp += (_, _) =>
             {
                 hexBox.Text = hex;

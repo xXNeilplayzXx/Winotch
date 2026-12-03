@@ -35,7 +35,7 @@ Written in C# with a custom SkiaSharp renderer — lightweight, smooth, and ever
 ## Getting started
 
 1. Grab the latest **Winotch-vX.Y.Z-x64.zip** from the [Releases](https://github.com/xXNeilplayzXx/Winotch/releases) page.
-2. Unzip it anywhere — it's a portable exe, nothing to install.
+2. Unzip the whole folder anywhere and keep it together — it's portable, nothing to install. `Winotch.exe` carries the app; the `.dll` files beside it are the Skia and WPF native libraries it loads.
 3. Run **`Winotch.exe`**. A first-run wizard sets up your theme and widgets; Windows may show a SmartScreen prompt because the build isn't code-signed — click **More info → Run anyway**.
 
 Works on **Windows 10 (2004+)** and **Windows 11**.
@@ -54,6 +54,7 @@ Works on **Windows 10 (2004+)** and **Windows 11**.
 - **Drag it anywhere** — hit the **Drag mode** button in Settings and the pill switches to a draggable handle with **Done / Reset** buttons: drag it anywhere on screen, **Done** keeps the spot, **Reset** snaps back to top-center. The pill can never be pushed off screen.
 - **Display targeting** — show it on your main monitor, one specific display (pick by name or on a visual map of your layout), **all monitors**, or **follow the active window** to whichever screen you're using.
 - **Side mode** — attach the pill to the **left or right edge** (Settings → Pill → Edge attachment): it rotates 90° into a slim vertical capsule that hugs the side of your screen and slides along it when dragged. Hover it and the panel slides out beside the capsule — opening downward when there's room, upward when the capsule sits low. **Vertical text** (Settings → Pill) renders the pill's letters upright, stacked top-to-bottom, instead of rotated 90°. **Open direction** (Settings → Pill) picks how the panel expands: **Vertical** keeps the single column growing downward, while **Horizontal** blooms wide to a two-column layout with the widgets split across balanced columns — the launch grid adapts from 4 to 3 tiles per row, and drag-to-reorder works across both columns.
+- **Bottom edge** — set **Edge attachment** (Settings → Pill) to **Bottom** and the pill docks to the lower edge of the usable screen, above the taskbar: the panel opens upward, and its notifications, LED tooltip and hover area mirror to hang above the pill instead of below it. Drag it to reposition it like any other edge.
 - **Click-through everywhere else** — the rest of the screen stays fully interactive; the notch never steals focus and never shows in the taskbar or Alt-Tab.
 
 ### Widgets
@@ -80,12 +81,12 @@ Each card sizes itself independently — hit **⚙** on a card and pick **Compac
 ### Appearance
 
 - **Theme** — Dark, Light, System (follows your Windows theme live), **Colour** (tints the panels with your accent), or **Background** (follows your wallpaper's lightness).
-- **Accent** — preset swatches, a custom hex value, or **Follow Windows accent** for the live Windows highlight colour.
+- **Accent** — a paper-on-ink default (the brand pair is unbleached paper in the dark theme, ink in the light one), six quiet preset tones, any custom hex, or **Follow Windows accent** for the live Windows highlight colour.
 - **Surface** — Glass (real backdrop blur), Acrylic (heavier blur + accent tint), or Solid.
-- **Gradients** — Sunset, Ocean, Aurora, Candy, Graphite, Peach, Mint, Berry, Midnight or Forest.
+- **Gradients** — Dusk, Tide, Haze, Rose, Slate, Sand, Sage, Plum, Ink or Moss: low-chroma tints of the island's body, not neon skins.
 - **Fonts** — every font family installed on your PC, or **Import font…** to add your own `.ttf`/`.otf` (stored in `%LOCALAPPDATA%\Winotch\Fonts`). Applies to the notch and the whole UI.
 - **Size** — Compact / Standard / Wide presets plus fine width/height sliders (draft-and-apply so you can compare before committing). The standard default is 220 × 45 px.
-- **Glance** — the high-gloss glass skin for the notch and its panel, at the same size as Classic.
+- **Glance** — the smoked-glass skin for the notch and its panel, at the same size as Classic.
 - **Glass settings** — opacity and blur strength, with a glass on/off switch.
 
 ### Alerts & extras
@@ -102,10 +103,13 @@ Each card sizes itself independently — hit **⚙** on a card and pick **Compac
 Requires the **.NET 8 SDK** on Windows (10 2004+ / 11).
 
 ```powershell
-dotnet restore Winotch.slnx
-dotnet build Winotch.slnx -c Release
-dotnet test  Winotch.slnx -c Release
+dotnet restore src/Winotch/Winotch.csproj
+dotnet restore tests/Winotch.Tests/Winotch.Tests.csproj
+dotnet build   tests/Winotch.Tests/Winotch.Tests.csproj -c Release   # builds the app too
+dotnet test    tests/Winotch.Tests/Winotch.Tests.csproj -c Release
 ```
+
+The projects are named directly because `Winotch.slnx` needs the **.NET 9 SDK or later** to parse; the app itself targets .NET 8. Open the solution in Visual Studio 2022 17.13+ if you prefer — it reads the same projects.
 
 Run it with `dotnet run --project src/Winotch`, or launch the built exe.
 
@@ -127,7 +131,17 @@ Architecture inspiration: [DynamicWin](https://github.com/FlorianButz/DynamicWin
 
 Winotch itself is source-available under the [PolyForm Strict License 1.0.0](LICENSE). You're free to read it, build it, and use it for any noncommercial purpose — personal use, study, hobby projects, or at a charity, school, public research body, or government institution. You may not use it commercially, redistribute it, or publish modified or derived versions. It isn't OSI open source, so it isn't meant for package managers or the Microsoft Store.
 
-## Release notes (v5.2.0)
+## Release notes (v5.2.1)
+
+- **Ink and paper, not neon:** the accent is a warm paper (`#E8DFCE`) on near-black ink (`#14120F`), and the light theme is the same paper stock with dark type. Colour now appears only where it means something — mic, camera, call, charging, low battery — instead of decorating switches, badges and sliders. The old electric cyan and the blue bloom under the pill are gone.
+- **The ten skins are washes, not rainbows:** Dusk, Tide, Haze, Rose, Slate, Sand, Sage, Plum, Ink and Moss, all at low strength. They tint the body without fighting the text; muted type was lifted until it clears 4.5:1 on the warmest tint.
+- **Smoked glass:** a neutral contact shadow replaced the blue halo, the specular was pulled back, and the rim is paper instead of cyan — a dark object on the desktop rather than a lit gadget.
+- **A mark, and a notch:** the tray icon and the Settings rail mark are the same drawing, a paper tile with an ink capsule and a real notch cut out of it. First-run uses the same face as Settings instead of uppercase monospace kickers.
+- **Interaction pass:** menus scale from the pointer (130 ms) instead of appearing finished; rows and chips compress on press and release over 120 ms; the panel closes faster than it opens; toasts leave faster than they arrive; the LED tooltip is reachable again and sits beside the capsule; display type gets optical tracking.
+- **Changed behaviour:** a call shows green whether or not the mic is hot (it was blue for call + mic and purple for call + mic + camera). Settings remembers the section and scroll position you left, and fades its scroll edge.
+- **Housekeeping:** version is now 5.2.1. No settings migrate — the change is surface, motion, layout and copy only.
+
+## Previous release notes (v5.2.0)
 
 - **The HUDs share one material:** the volume / brightness pill, toasts, the context menu, the add-widget menu and the LED tooltip now all draw through a single floating-surface painter — a wide soft shadow, a body a step above the desktop, a sheen across its top half, and one edge that is bright where the light lands and gone at the bottom. Each had been a filled round rect inside a 1px outline of even weight, which is what made a floating surface read as a wireframe around a rectangle.
 - **The level bar behaves like a level:** one continuous full-radius groove, filled from the left in the island's own ink rather than the accent (a level readout shouldn't advertise the app), with a floor of one bar-height so 2% still reads as a bar and not a smudge. The percentage is semibold instead of monospace — a system readout, not a clock face.

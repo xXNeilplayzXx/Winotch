@@ -47,6 +47,17 @@ public class PillSettingsTests
         }
     }
 
+    [Fact]
+    public void Appearance_Normalize_KeepsANegativeVerticalOffset()
+    {
+        // A bottom-docked pill is dragged upward, so the position it saves is
+        // negative. Clamping that to zero snapped it back to the dock on every
+        // reload, which made the bottom edge impossible to reposition.
+        var appearance = new AppearanceSettings { OffsetY = -180 }.Normalize();
+
+        Assert.Equal(-180, appearance.OffsetY);
+    }
+
     [Theory]
     [InlineData(CallChipContent.AppAndTimer, "Discord · 2:05")]
     [InlineData(CallChipContent.TimerAndApp, "2:05 · Discord")]

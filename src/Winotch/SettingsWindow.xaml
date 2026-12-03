@@ -20,15 +20,18 @@
 
             <!-- rail: status light + wordmark, the sections, the version badge -->
             <DockPanel Grid.Column="0" Margin="14,18,14,16">
-                <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="8,0,0,16">
-                    <Ellipse Width="9" Height="9" Fill="{DynamicResource NotchAccent}" VerticalAlignment="Center">
-                        <Ellipse.Effect>
-                            <DropShadowEffect Color="{DynamicResource NotchAccentColor}"
-                                              BlurRadius="14" ShadowDepth="0" Opacity="0.9" />
-                        </Ellipse.Effect>
-                    </Ellipse>
-                    <TextBlock Text="Winotch" FontSize="15" FontWeight="Bold"
-                               Margin="9,0,0,0" VerticalAlignment="Center" />
+                <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="8,0,0,18">
+                    <!-- The mark: a capsule with a notch cut from its top edge,
+                         filled in the theme's text colour. F0 is the even-odd
+                         fill rule — without it the cut-out subpath would be
+                         filled too and the mark would read as a capsule with a
+                         tab, not a notch. One path, no glow: the old lit dot
+                         read as a status LED on a device. -->
+                    <Path Width="20" Height="20" Stretch="None" VerticalAlignment="Center"
+                          Fill="{DynamicResource NotchText}"
+                          Data="F0 M2,7 H18 A3,3 0 0 1 18,13 H2 A3,3 0 0 1 2,7 Z M7.6,9.6 V5.8 A2.1,2.1 0 0 1 9.7,3.7 H10.3 A2.1,2.1 0 0 1 12.4,5.8 V9.6 Z" />
+                    <TextBlock Text="Winotch" FontSize="14" FontWeight="SemiBold"
+                               Margin="8,0,0,0" VerticalAlignment="Center" />
                 </StackPanel>
 
                 <Border x:Name="VersionBadge" DockPanel.Dock="Bottom" HorizontalAlignment="Left"
@@ -38,7 +41,7 @@
                         Padding="10,4" Margin="6,10,0,0">
                     <TextBlock x:Name="VersionText" FontSize="11"
                                Foreground="{DynamicResource NotchMutedText}"
-                               FontFamily="Consolas, Courier New" />
+                               Typography.NumeralAlignment="Tabular" />
                 </Border>
 
                 <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
@@ -77,9 +80,17 @@
                     </StackPanel>
                 </Border>
 
-                <ScrollViewer x:Name="ContentScroll" VerticalScrollBarVisibility="Auto">
-                    <StackPanel x:Name="Rows" Margin="0,0,16,0" />
-                </ScrollViewer>
+                <Grid>
+                    <ScrollViewer x:Name="ContentScroll" VerticalScrollBarVisibility="Auto">
+                        <StackPanel x:Name="Rows" Margin="0,0,16,0" />
+                    </ScrollViewer>
+                    <!-- Scroll edge effect: once there is content above, the top
+                         of the pane dissolves into the sheet instead of being cut
+                         by a hard line. Purely decorative, so it never takes a
+                         hit test. -->
+                    <Border x:Name="ScrollEdge" Height="18" VerticalAlignment="Top"
+                            IsHitTestVisible="False" Visibility="Collapsed" />
+                </Grid>
             </DockPanel>
         </Grid>
     </Border>

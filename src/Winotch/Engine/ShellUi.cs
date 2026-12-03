@@ -84,18 +84,27 @@ public static class ShellUi
     }
 
     /// <summary>Diagonal translucent wash for a gradient skin, drawn over the
-    /// body so the tint sits under the content but above the glass blur.</summary>
-    public static void DrawGradientSkin(SKCanvas canvas, SKRect rect, string gradientId)
+    /// body so the tint sits under the content but above the glass blur.
+    /// <paramref name="opacity"/> is the body's own alpha: the wash is part of
+    /// the surface, so it has to fade with it rather than hanging in the air
+    /// while the island appears and leaves.</summary>
+    public static void DrawGradientSkin(SKCanvas canvas, SKRect rect, string gradientId, double opacity)
     {
         var stops = GradientSkin.Stops(gradientId);
-        if (stops.Length == 0) return;
+        if (stops.Length == 0 || opacity <= 0.004) return;
+
+        // The stops are tuned for the near-black body. The light palette is
+        // already almost white, where the same alpha is a pastel, so it is scaled
+        // back to keep the surface reading as a surface.
+        var gain = _theme.IsLight ? 0.6 : 1.0;
 
         var colors = new SKColor[stops.Length];
         var positions = new float[stops.Length];
         for (var i = 0; i < stops.Length; i++)
         {
             var (r, g, b, alpha) = stops[i];
-            colors[i] = new SKColor(r, g, b, (byte)Math.Clamp(Math.Round(255 * alpha), 0, 255));
+            colors[i] = new SKColor(r, g, b,
+                (byte)Math.Clamp(Math.Round(255 * alpha * gain * opacity), 0, 255));
             positions[i] = stops.Length == 1 ? 0f : (float)i / (stops.Length - 1);
         }
 

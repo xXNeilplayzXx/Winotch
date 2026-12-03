@@ -4,18 +4,20 @@
              ShutdownMode="OnExplicitShutdown">
     <Application.Resources>
         <!-- design tokens -->
-        <SolidColorBrush x:Key="NotchBlack" Color="#050505" />
-        <SolidColorBrush x:Key="NotchPanel" Color="#15171C" />
-        <SolidColorBrush x:Key="NotchPanelRaised" Color="#1E2127" />
-        <SolidColorBrush x:Key="NotchPanelHover" Color="#262A32" />
-        <SolidColorBrush x:Key="NotchStroke" Color="#2E333C" />
-        <SolidColorBrush x:Key="NotchAccent" Color="#50D6FF" />
-        <SolidColorBrush x:Key="NotchOk" Color="#32D74B" />
-        <SolidColorBrush x:Key="NotchDanger" Color="#FF6B6B" />
-        <SolidColorBrush x:Key="NotchText" Color="#F4F6FA" />
-        <SolidColorBrush x:Key="NotchMutedText" Color="#9AA3B2" />
-        <SolidColorBrush x:Key="NotchHairline" Color="#23272F" />
-        <SolidColorBrush x:Key="NotchOnAccent" Color="#06131A" />
+        <!-- The brand kit, mirrored from Brand / ShellTheme.Dark: warm ink
+             surfaces, paper type, and a paper accent. Colour is state, not
+             decoration — the first-run look has no hue in it at all. -->
+        <SolidColorBrush x:Key="NotchPanel" Color="#1B1814" />
+        <SolidColorBrush x:Key="NotchPanelRaised" Color="#221E19" />
+        <SolidColorBrush x:Key="NotchPanelHover" Color="#2B261F" />
+        <SolidColorBrush x:Key="NotchStroke" Color="#3B342B" />
+        <SolidColorBrush x:Key="NotchAccent" Color="#E8DFCE" />
+        <SolidColorBrush x:Key="NotchOk" Color="#7FA882" />
+        <SolidColorBrush x:Key="NotchDanger" Color="#D4766A" />
+        <SolidColorBrush x:Key="NotchText" Color="#F4EFE6" />
+        <SolidColorBrush x:Key="NotchMutedText" Color="#BDB5A8" />
+        <SolidColorBrush x:Key="NotchHairline" Color="#2A251F" />
+        <SolidColorBrush x:Key="NotchOnAccent" Color="#17130F" />
         <!-- UI typeface, overridden at runtime by the Appearance font setting -->
         <FontFamily x:Key="NotchUiFont">Segoe UI Variable Text, Segoe UI</FontFamily>
         <!-- Display face for headings. Segoe UI Variable carries a separate
@@ -59,10 +61,20 @@
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Chrome" Property="Opacity" Value="0.88" />
+                                <Setter TargetName="Chrome" Property="Opacity" Value="0.90" />
                             </Trigger>
+                            <!-- A compression of the whole control, not a
+                                 dimming of its label: opacity makes the type
+                                 look disabled for as long as the mouse is
+                                 down. The hit area stays put. -->
                             <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="Chrome" Property="Opacity" Value="0.7" />
+                                <Setter TargetName="Chrome" Property="Opacity" Value="1" />
+                                <Setter TargetName="Chrome" Property="RenderTransformOrigin" Value="0.5,0.5" />
+                                <Setter TargetName="Chrome" Property="RenderTransform">
+                                    <Setter.Value>
+                                        <ScaleTransform ScaleX="0.97" ScaleY="0.97" />
+                                    </Setter.Value>
+                                </Setter>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -75,16 +87,18 @@
             <Setter Property="Foreground" Value="{DynamicResource NotchOnAccent}" />
         </Style>
 
+        <!-- Micro-labels in the UI face, not a monospace. Monospace outside a
+             code block is what made the old settings sheet read as a console. -->
         <Style x:Key="RowLabelText" TargetType="TextBlock">
             <Setter Property="FontSize" Value="10.5" />
             <Setter Property="Foreground" Value="{DynamicResource NotchMutedText}" />
-            <Setter Property="FontFamily" Value="Consolas, Courier New" />
+            <Setter Property="FontFamily" Value="{DynamicResource NotchUiFont}" />
         </Style>
 
         <Style x:Key="SectionLabelText" TargetType="TextBlock">
-            <Setter Property="FontSize" Value="10" />
+            <Setter Property="FontSize" Value="10.5" />
             <Setter Property="Foreground" Value="{DynamicResource NotchMutedText}" />
-            <Setter Property="FontFamily" Value="Consolas, Courier New" />
+            <Setter Property="FontFamily" Value="{DynamicResource NotchUiFont}" />
             <Setter Property="FontWeight" Value="SemiBold" />
         </Style>
 

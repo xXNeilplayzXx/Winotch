@@ -305,7 +305,12 @@ public sealed class OverlayWindowManager : INotchHost, IDisposable
     private void RebuildIfLayoutChanged()
     {
         var monitors = MonitorTargeting.CaptureScreens();
-        var layoutKey = string.Join(",", monitors.Select(m => $"{m.DeviceName}:{m.Bounds.Left},{m.Bounds.Top},{m.Bounds.Width},{m.Bounds.Height}"));
+        // Bounds alone miss the taskbar: moving, resizing or auto-hiding it
+        // changes the usable area without moving the screen, and a bottom-docked
+        // pill has to follow that edge rather than keep an old inset.
+        var layoutKey = string.Join(",", monitors.Select(m =>
+            $"{m.DeviceName}:{m.Bounds.Left},{m.Bounds.Top},{m.Bounds.Width},{m.Bounds.Height}" +
+            $"|{m.WorkingArea.Left},{m.WorkingArea.Top},{m.WorkingArea.Width},{m.WorkingArea.Height}"));
         if (layoutKey != _lastMonitorLayout)
         {
             _lastMonitorLayout = layoutKey;
@@ -357,7 +362,16 @@ public sealed class OverlayWindowManager : INotchHost, IDisposable
         ThemeResources.Apply(_theme.Current);
         DialogUi.ApplyOpenDialogsTheme(previous, _theme.Current);
         if (_settingsWindow is { } settingsWindow)
-            settingsWindow.ApplyTheme(_theme.Current, rebuild: !settingsWindow.IsDraggingSlider);
+        {
+            // Only a palette change needs the rows rebuilt — they capture theme
+            // brushes as they are built. A gradient, a surface or a layout
+            // changes the island but not one brush in this window, and rebuilding
+            // for it moved the page under whoever was editing it. ShellTheme
+            // compares by value, so this test is exact.
+            var paletteChanged = previous != _theme.Current;
+            settingsWindow.ApplyTheme(_theme.Current,
+                rebuild: paletteChanged && !settingsWindow.IsDraggingSlider);
+        }
     }
 
     private void RecreateTray()
