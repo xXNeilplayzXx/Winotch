@@ -44,6 +44,7 @@ public sealed class OverlayWindow : Window, IDisposable
     private bool _dragging;
     private bool _seekDrag;
     private bool _volumeDrag;
+    private bool _panelScrollDrag;
     private System.Windows.Point _dragStart;
     private double _offsetDragStartX, _offsetDragStartY;
 
@@ -218,6 +219,31 @@ public sealed class OverlayWindow : Window, IDisposable
         _shell.PointerUp();
     }
 
+    /// <summary>Capture can be taken away (Alt-Tab, another window) without a
+    /// button-up. Stop every drag mode so a later bare mouse move cannot keep
+    /// scrolling or seeking.</summary>
+    protected override void OnLostMouseCapture(MouseEventArgs e)
+    {
+        base.OnLostMouseCapture(e);
+        EndPointerDrags();
+    }
+
+    /// <summary>Stop every drag mode and commit any live seek/volume preview.
+    /// One place, so a lost capture cannot leave a mode set.</summary>
+    private void EndPointerDrags()
+    {
+        if (_seekDrag) _shell.EndSeek();
+        if (_volumeDrag) _shell.EndVolumeDrag();
+        _shell.EndPanelScrollDrag();
+        _seekDrag = false;
+        _volumeDrag = false;
+        _panelScrollDrag = false;
+        _dragActive = false;
+        _dragging = false;
+        _dragWidgetId = null;
+        _shell.Dragging = false;
+    }
+
     private void OnFrame(object? sender, EventArgs e)
     {
         if (IsVisible is false) return;
@@ -308,6 +334,16 @@ public sealed class OverlayWindow : Window, IDisposable
             _surface.CaptureMouse();
             return;
         }
+        // The panel's scrollbar is a drag target, so a tall stack stays
+        // reachable even when the OS does not forward wheel input to a
+        // never-focused overlay.
+        if (_shell.PanelScrollbarHit(point.X, point.Y))
+        {
+            _panelScrollDrag = true;
+            _shell.BeginPanelScrollDrag(point.Y);
+            _surface.CaptureMouse();
+            return;
+        }
 
         // Drag-to-reorder: grabbing a widget card (expanded panel).
         var widgetId = _shell.WidgetCardAt(point.X, point.Y);
@@ -322,6 +358,15 @@ public sealed class OverlayWindow : Window, IDisposable
         }
     }
 
+    /// <summary>Wheel over the expanded panel scrolls the card stack. The
+    /// window is hit-testable over the island, so the gesture arrives here even
+    /// though the overlay never takes focus.</summary>
+    protected override void OnPreviewMouseWheel(MouseWheelEventArgs e)
+    {
+        base.OnPreviewMouseWheel(e);
+        if (_shell.ScrollPanel(e.Delta)) e.Handled = true;
+    }
+
     protected override void OnPreviewMouseMove(MouseEventArgs e)
     {
         base.OnPreviewMouseMove(e);
@@ -334,6 +379,11 @@ public sealed class OverlayWindow : Window, IDisposable
         if (_volumeDrag)
         {
             _shell.UpdateVolumeDrag(point.X, point.Y);
+            return;
+        }
+        if (_panelScrollDrag)
+        {
+            _shell.ScrollPanelTo(point.Y);
             return;
         }
         if (!_dragActive) return;
@@ -365,12 +415,9 @@ public sealed class OverlayWindow : Window, IDisposable
         base.OnPreviewMouseLeftButtonUp(e);
         _shell.PointerUp();
         var point = e.GetPosition(_surface);
-        if (_seekDrag || _volumeDrag)
+        if (_seekDrag || _volumeDrag || _panelScrollDrag)
         {
-            if (_seekDrag) _shell.EndSeek();
-            else _shell.EndVolumeDrag();
-            _seekDrag = false;
-            _volumeDrag = false;
+            EndPointerDrags();
             _surface.ReleaseMouseCapture();
             return;
         }

@@ -64,6 +64,7 @@ PY
 | Ink, paper, accent, muted, card, stroke | `Brand.cs`; `ShellTheme` in `ThemeService.cs` |
 | Light gradient `#F7F3EA → #EDE7DB`, muted `#6C6458` | `ThemeService.cs` |
 | Panel 398 wide, r32, content-driven height (532 in the app; the mock draws the cards to 524 for the four shown); cards 370, r13, 88/86/112/124; 12px gaps | `IslandShell.ExpandedWidth`, `ExpandedHeight`, `PanelCards`, `WidgetCardHeight` |
+| Card stack scrolls under the header when taller than the panel; hairline thumb at the right inset | `IslandShell.PanelScrollRange`, `PanelContentExtent`, `DrawPanel` |
 | Pill 44 high, 150 min, y=10 (Island) / −13 (Notch) | `MiniHeight`, `MiniWidthMin`, `IslandTopMini`, `NotchTopMini` |
 | Panel y=12 (Island) / −6 (Notch); header +66 cards | `IslandTopPanel`, `NotchTopPanel`, `PanelCards` |
 | Toast 300×70, r18 | `Toast.cs` |

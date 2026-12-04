@@ -51,6 +51,10 @@ public sealed class IslandShell
     // While drawing the rotated vertical pill, registered button rects are in
     // the rotated local space and are mapped back to screen coordinates.
     private SKMatrix? _buttonMap;
+    // While the card stack is drawn under its scroll clip, buttons and hover
+    // are confined to the visible band: a card scrolled under the header must
+    // not leave an invisible control there to catch the pointer.
+    private SKRect? _contentClip;
     private readonly Dictionary<string, SKBitmap> _thumbs = new();
     private readonly Dictionary<string, SKBitmap> _artCache = new();
 
@@ -173,6 +177,17 @@ public sealed class IslandShell
     private bool _paused;
     private bool _addMenuOpen;
     private bool _contextMenuOpen;
+    // Wheel scroll for the expanded card stack. The panel is capped to the
+    // work area, so cards past that point live in this offset instead of being
+    // clipped away; the paint, hit rects and indicator all read the same value.
+    private double _panelScroll;
+    private double _panelScrollTarget;
+    // Where inside the thumb the grab started, so dragging it does not make the
+    // stack jump on the press.
+    private double _panelScrollGrab;
+    // A scrollbar grab holds the panel open even when the pointer leaves the
+    // hover pad: the channel sits right on the panel's edge.
+    private bool _panelScrollDragging;
 
     /// <summary>Seconds since the island menu opened. The menu scales up from
     /// the pill (its trigger) rather than appearing as a finished rectangle.
@@ -464,7 +479,9 @@ public sealed class IslandShell
         // overlay at 60fps for the rest of the session.
         (_arrowFlashId is not null && DateTime.UtcNow - _arrowFlashAt < ArrowFlashLifetime) ||
         // The card controls fade in under the pointer; that fade needs frames.
-        (_cardChromeLit is not null && _cardChromeAlpha is > 0.001 and < 0.999);
+        (_cardChromeLit is not null && _cardChromeAlpha is > 0.001 and < 0.999) ||
+        // The card stack is still easing toward its wheel target.
+        Math.Abs(_panelScrollTarget - _panelScroll) > 0.25;
     public bool ToastsActive => _toasts.Count > 0;
 
     /// <summary>True when something on screen changes every second with no
@@ -859,6 +876,27 @@ public sealed class IslandShell
 
         TickCardChrome(deltaTime);
         UpdateGeometry(deltaTime);
+
+        // Scroll eases to its target so the stack glides instead of jumping a
+        // whole card, and hover follows the pixels while it moves.
+        if (Math.Abs(_panelScrollTarget - _panelScroll) > 0.25)
+        {
+            _panelScroll += (_panelScrollTarget - _panelScroll) * Math.Min(1, deltaTime * 20);
+            MarkDataDirty();
+            UpdateCardChrome(_pointerX, _pointerY);
+        }
+        else if (_panelScroll != _panelScrollTarget)
+        {
+            _panelScroll = _panelScrollTarget;
+            MarkDataDirty();
+        }
+        // Fully closed: the next open starts at the top of the stack.
+        if (_blend < 0.05 && (_panelScroll != 0 || _panelScrollTarget != 0 || _panelScrollDragging))
+        {
+            _panelScroll = 0;
+            _panelScrollTarget = 0;
+            _panelScrollDragging = false;
+        }
     }
 
     private void OnPhaseComplete(FocusTimerCompletion completion)
@@ -1057,7 +1095,7 @@ public sealed class IslandShell
             {
                 _wantExpanded = true;
             }
-            else if (_wantExpanded && !hoverRect.Contains(cursor) && !overAddMenu)
+            else if (_wantExpanded && !hoverRect.Contains(cursor) && !overAddMenu && !_panelScrollDragging)
             {
                 // Same reasoning as the trigger gate: the cursor may sit in
                 // the gap between the resting footprint and the panel's hover
@@ -1146,6 +1184,151 @@ public sealed class IslandShell
         // the work-area edge and the top of the screen, or its top is clipped.
         var available = BottomEdge ? DockBottom - BottomInset : CanvasHeight;
         return Math.Min(h, Math.Max(120, available - 24));
+    }
+
+    /// <summary>Wheel scrolling for the expanded card stack. The panel is
+    /// capped to the work area, so anything taller lives in this offset — the
+    /// last cards are reachable instead of being clipped. Returns true when the
+    /// panel consumed the gesture.</summary>
+    public bool ScrollPanel(double deltaDip)
+    {
+        if (!IsExpanded || !_wantExpanded || _sizeAnimating) return false;
+        // The overlay window covers the whole monitor, so only a wheel over the
+        // panel itself scrolls it.
+        if (_pointerX < _x || _pointerX > _x + _w ||
+            _pointerY < _y || _pointerY > _y + _h) return false;
+        var range = PanelScrollRange(CurrentSettings);
+        if (range <= 0.5)
+        {
+            _panelScrollTarget = 0;
+            return false;
+        }
+        _panelScrollTarget = Math.Clamp(_panelScrollTarget - deltaDip, 0, range);
+        // A reorder slide is measured against the old offset; drop it rather
+        // than let a wheel turn the animation into a jump.
+        _cardAnim.Clear();
+        MarkDataDirty();
+        return true;
+    }
+
+    private double PanelScrollRange(WinotchSettings settings) =>
+        Math.Max(0, PanelContentExtent(settings) -
+            (ExpandedHeight(settings) - PanelBottomPad - PanelScrollBreathing));
+
+    /// <summary>Whether the pointer is on the panel's scrollbar channel. The
+    /// channel is wider than the hairline it paints, so it is a real target
+    /// without making the indicator loud.</summary>
+    public bool PanelScrollbarHit(double xDip, double yDip)
+    {
+        if (!IsExpanded || !_wantExpanded || _sizeAnimating) return false;
+        if (PanelScrollRange(CurrentSettings) <= 0.5) return false;
+        var metrics = PanelScrollMetrics(PanelContentExtent(CurrentSettings), ExpandedHeight(CurrentSettings));
+        return xDip >= _x + _w - PanelScrollbarWidth && xDip <= _x + _w &&
+               yDip >= metrics.Top && yDip <= metrics.Top + metrics.Height;
+    }
+
+    /// <summary>Start a scrollbar grab, remembering where on the thumb the
+    /// pointer landed so the first drag frame continues from that point instead
+    /// of snapping the thumb's top to the pointer.</summary>
+    public void BeginPanelScrollDrag(double yDip)
+    {
+        if (!IsExpanded || !_wantExpanded) return;
+        var range = PanelScrollRange(CurrentSettings);
+        if (range <= 0.5) return;
+        var metrics = PanelScrollMetrics(PanelContentExtent(CurrentSettings), ExpandedHeight(CurrentSettings));
+        var thumbTop = metrics.Top + (metrics.Height - metrics.Thumb) * (_panelScroll / range);
+        _panelScrollGrab = Math.Clamp(yDip - thumbTop, 0, metrics.Thumb);
+        _panelScrollDragging = true;
+        ScrollPanelTo(yDip);
+    }
+
+    /// <summary>Release the scrollbar grab; the hover rules resume.</summary>
+    public void EndPanelScrollDrag() => _panelScrollDragging = false;
+
+    /// <summary>Drag the scrollbar: map the pointer's Y, less its grab offset,
+    /// through the thumb's travel to the stack offset. The paint, the hit
+    /// channel and this mapping all read the same metrics.</summary>
+    public void ScrollPanelTo(double yDip)
+    {
+        if (!IsExpanded || !_wantExpanded) return;
+        var range = PanelScrollRange(CurrentSettings);
+        if (range <= 0.5) return;
+        var metrics = PanelScrollMetrics(PanelContentExtent(CurrentSettings), ExpandedHeight(CurrentSettings));
+        var travel = Math.Max(1, metrics.Height - metrics.Thumb);
+        _panelScrollTarget = range * Math.Clamp(
+            (yDip - _panelScrollGrab - metrics.Top) / travel, 0, 1);
+        // Direct manipulation: the thumb stays under the pointer while dragged
+        // instead of easing behind it. The wheel keeps its glide.
+        _panelScroll = _panelScrollTarget;
+        _cardAnim.Clear();
+        MarkDataDirty();
+    }
+
+    /// <summary>The scrollbar's track and thumb, derived from the same content
+    /// and panel heights as the range. Kept in one place so the paint, the hit
+    /// channel and the drag mapping cannot disagree.</summary>
+    private (double Top, double Height, double Thumb) PanelScrollMetrics(
+        double contentExtent, double panelHeight)
+    {
+        var top = _y + PanelScrollTrackTop;
+        var bottom = _y + panelHeight - PanelScrollTrackInset;
+        var height = Math.Max(1, bottom - top);
+        var content = Math.Max(1, contentExtent - PanelFirstCardTop);
+        var viewport = Math.Max(1, panelHeight - PanelContentTop - PanelBottomPad);
+        // A panel caught mid-spring can be shorter than the thumb's minimum;
+        // letting the thumb fill the track is the only safe clamp.
+        var thumb = TrackThumbHeight(height, viewport, content);
+        return (top, height, thumb);
+    }
+
+    private static double TrackThumbHeight(double trackH, double viewport, double content) =>
+        trackH <= PanelScrollThumbMin
+            ? trackH
+            : Math.Clamp(trackH * viewport / content, PanelScrollThumbMin, trackH);
+
+    /// <summary>How far the card stack reaches from the panel's top edge:
+    /// +66 for the first card, each card's height and the 12px gaps, with no
+    /// trailing gap. Mirrors PanelCards so the range cannot disagree with the
+    /// paint.</summary>
+    private double PanelContentExtent(WinotchSettings settings)
+    {
+        var extent = 0.0;
+        foreach (var column in PanelColumns(settings))
+        {
+            if (column.Count == 0) continue;
+            var bottom = (double)PanelFirstCardTop;
+            for (var i = 0; i < column.Count; i++)
+            {
+                if (i > 0) bottom += 12;
+                bottom += column[i].Height;
+            }
+            extent = Math.Max(extent, bottom);
+        }
+        return extent;
+    }
+
+    /// <summary>The stack split into its drawn columns, zero-height cards
+    /// dropped. PanelCards and the scroll range both read this, so the cards
+    /// that are painted are exactly the cards the range measures.</summary>
+    private List<List<(string Id, float Height)>> PanelColumns(WinotchSettings settings)
+    {
+        if (!UseColumns(settings))
+        {
+            return new List<List<(string, float)>>
+            {
+                settings.Widgets.Enabled
+                    .Where(CardVisible)
+                    .Select(id => (id, (float)WidgetCardHeight(id, settings)))
+                    .Where(card => card.Item2 > 0)
+                    .ToList(),
+            };
+        }
+        return ColumnSplit(settings)
+            .Select(column => column
+                .Select(id => (id, (float)WidgetCardHeight(id, settings)))
+                .Where(card => card.Item2 > 0)
+                .ToList())
+            .ToList();
     }
 
     /// <summary>Horizontal open direction lays the cards out in two columns
@@ -1970,25 +2153,95 @@ public sealed class IslandShell
         DrawIconButton(canvas, right - 52, headerCy, "\uE713", OpenSettingsRequested);
         DrawIconButton(canvas, right - 80, headerCy, "\uE710", () => _addMenuOpen = !_addMenuOpen);
 
-        // Widget cards in persisted order. The add menu floats above them.
-        foreach (var (id, cardLeft, top, cardWidth, _) in PanelCards())
-        {
-            var cardH = WidgetCardHeight(id, settings);
-            if (cardH <= 0) continue;
-            var ftop = CardTop(id, top);
-            var scale = settings.Widgets.SizeFor(id);
-            // Notes and the calendar open an editor from anywhere on the card
-            // body, so their whole body answers the pointer; the rest only
-            // answer on their own controls.
-            DrawCard(canvas, cardLeft, ftop, cardWidth, (float)cardH,
-                scale.BorderRadius(13f), scale.BorderWidth(1f),
-                liftOnHover: id is "notes" or "calendar");
-            // Body first, header last: Click walks the buttons in reverse, so a
-            // lit ✕ must beat the body target that extends underneath it.
-            DrawWidgetBody(canvas, cardLeft, ftop, cardWidth, id, settings);
-            DrawCardHeader(canvas, cardLeft, ftop, cardWidth, id, settings);
-        }
+        // One layout pass for the range, the clamp and the indicator: walking
+        // the stack three times for the same numbers was only a way for them
+        // to disagree.
+        var panelHeight = ExpandedHeight(settings);
+        var contentExtent = PanelContentExtent(settings);
+        var scrollRange = Math.Max(0, contentExtent -
+            (panelHeight - PanelBottomPad - PanelScrollBreathing));
+        if (_panelScroll > scrollRange) _panelScroll = scrollRange;
+        if (_panelScrollTarget > scrollRange) _panelScrollTarget = scrollRange;
 
+        // The cards scroll under the header band; clip them to it so a card
+        // moving up disappears at the header instead of painting over it.
+        var contentTop = rect.Top + PanelContentTop;
+        var contentBottom = rect.Bottom - PanelBottomPad;
+        var contentClip = new SKRect(rect.Left, contentTop, rect.Right, contentBottom);
+        _contentClip = contentClip;
+        canvas.Save();
+        canvas.ClipRect(contentClip, SKClipOperation.Intersect, antialias: true);
+        var mediaPainted = false;
+        try
+        {
+            // Widget cards in persisted order. The add menu floats above them.
+            foreach (var (id, cardLeft, top, cardWidth, _) in PanelCards())
+            {
+                var cardH = WidgetCardHeight(id, settings);
+                if (cardH <= 0) continue;
+                var ftop = CardTop(id, top);
+                // A card entirely outside the band has nothing to paint and no
+                // control to offer; skipping it keeps its buttons out of the
+                // list the header will later sit on top of.
+                if (ftop + cardH <= contentTop || ftop >= contentBottom) continue;
+                if (id == "media") mediaPainted = true;
+                var scale = settings.Widgets.SizeFor(id);
+                // Notes and the calendar open an editor from anywhere on the card
+                // body, so their whole body answers the pointer; the rest only
+                // answer on their own controls.
+                DrawCard(canvas, cardLeft, ftop, cardWidth, (float)cardH,
+                    scale.BorderRadius(13f), scale.BorderWidth(1f),
+                    liftOnHover: id is "notes" or "calendar");
+                // Body first, header last: Click walks the buttons in reverse, so a
+                // lit ✕ must beat the body target that extends underneath it.
+                DrawWidgetBody(canvas, cardLeft, ftop, cardWidth, id, settings);
+                DrawCardHeader(canvas, cardLeft, ftop, cardWidth, id, settings);
+            }
+        }
+        finally
+        {
+            canvas.Restore();
+            _contentClip = null;
+        }
+        // The media card owns cached seek/volume strips outside the button
+        // list. When it is scrolled out (or has no session), those strips must
+        // go with it or a click over another card would seek or change volume.
+        if (!mediaPainted) ClearMediaDragRects();
+
+        // A quiet scrollbar only when the stack actually overflows: a hairline
+        // track in the right margin and a thumb that tracks the offset. It is
+        // the one thing that tells a reader the cards keep going.
+        if (scrollRange > 1)
+        {
+            var trackTop = rect.Top + PanelScrollTrackTop;
+            var trackBottom = rect.Bottom - PanelScrollTrackInset;
+            var trackH = trackBottom - trackTop;
+            // The clamp's minimum must never exceed its maximum: a panel caught
+            // mid-spring can be only a few pixels taller than the header.
+            if (trackH >= PanelScrollThumbMin)
+            {
+                var thumbH = TrackThumbHeight(trackH,
+                    panelHeight - PanelContentTop - PanelBottomPad,
+                    Math.Max(1, contentExtent - PanelFirstCardTop));
+                var thumbY = trackTop + (float)((trackH - thumbH) * (_panelScroll / scrollRange));
+                // The channel is a target, not just a readout: dragging it is
+                // the scroll path that does not depend on the OS forwarding a
+                // wheel to a window that never takes focus. Widen the thumb
+                // under the pointer so that path is visible.
+                var overScrollbar = _pointerX >= rect.Right - PanelScrollbarWidth &&
+                                    _pointerX <= rect.Right &&
+                                    _pointerY >= trackTop && _pointerY <= trackBottom;
+                var thumbWidth = overScrollbar ? PanelScrollThumbHoverWidth : PanelScrollThumbWidth;
+                var thumbLeft = rect.Right - PanelScrollbarCenterInset -
+                                (thumbWidth - PanelScrollThumbWidth) / 2;
+                FillRound(canvas, rect.Right - PanelScrollbarCenterInset, trackTop,
+                    PanelScrollThumbWidth, trackH, PanelScrollThumbRadius,
+                    ShellUi.Fade(ShellUi.Text, 0.06f));
+                FillRound(canvas, thumbLeft, thumbY, thumbWidth, (float)thumbH,
+                    PanelScrollThumbRadius, ShellUi.Fade(ShellUi.Text, overScrollbar ? 0.4 : 0.28));
+                if (overScrollbar) AnyHoverButton = true;
+            }
+        }
     }
 
     /// <summary>Rotated drawing for the vertical edge pill: translate to the
@@ -2361,6 +2614,23 @@ public sealed class IslandShell
     private const float AddMenuRowHeight = 30f;
     private const float AddMenuFooter = 8f;
 
+    // The card band under the header. The stack's first card starts 4px below
+    // the band (the header's own breathing space), and a scrolled stack keeps
+    // 4px above the bottom edge so the last card's antialiased border is never
+    // shaved by the clip.
+    private const float PanelContentTop = 62f;
+    private const float PanelFirstCardTop = 66f;
+    private const float PanelBottomPad = 12f;
+    private const float PanelScrollBreathing = 4f;
+    private const float PanelScrollTrackTop = 72f;
+    private const float PanelScrollTrackInset = 14f;
+    private const float PanelScrollbarWidth = 12f;
+    private const float PanelScrollbarCenterInset = 6.5f;
+    private const float PanelScrollThumbWidth = 2.5f;
+    private const float PanelScrollThumbHoverWidth = 4.5f;
+    private const float PanelScrollThumbRadius = 1.25f;
+    private const float PanelScrollThumbMin = 24f;
+
     /// <summary>The floating add-widget menu's bounds, right-aligned to the
     /// expanded panel. Both the hover keep-alive and the drawing read it, so the
     /// clickable rows and the region that keeps them open cannot disagree.</summary>
@@ -2676,11 +2946,7 @@ public sealed class IslandShell
         {
             // The card is gone — drop the drag-strip hit rects so a click at
             // the old location cannot grab a control that is not there.
-            _mediaSeekEnabled = false;
-            _mediaTimelineRect = SKRect.Empty;
-            _mediaTimelineRectScreen = SKRect.Empty;
-            _mediaVolumeRect = SKRect.Empty;
-            _mediaVolumeRectScreen = SKRect.Empty;
+            ClearMediaDragRects();
             return;
         }
         var settings = CurrentSettings;
@@ -2754,6 +3020,18 @@ public sealed class IslandShell
     /// <summary>The notch's expanded now-playing card: artwork and track details,
     /// a seekable timeline with time labels, centered transport controls, and
     /// the system-volume row.</summary>
+    /// <summary>Drop the cached seek and volume strips. They are not buttons,
+    /// so the content clip cannot retire them; the caller must clear them when
+    /// the media card stops being painted.</summary>
+    private void ClearMediaDragRects()
+    {
+        _mediaSeekEnabled = false;
+        _mediaTimelineRect = SKRect.Empty;
+        _mediaTimelineRectScreen = SKRect.Empty;
+        _mediaVolumeRect = SKRect.Empty;
+        _mediaVolumeRectScreen = SKRect.Empty;
+    }
+
     private void DrawNotchMediaWidget(SKCanvas canvas, float left, float top, float width,
         MediaSnapshot media)
     {
@@ -3298,29 +3576,14 @@ public sealed class IslandShell
     private IEnumerable<(string Id, float Left, float Top, float Width, float Height)> PanelCards()
     {
         var settings = CurrentSettings;
-        var top0 = (float)_y + 66f;
+        var top0 = (float)(_y + PanelFirstCardTop - _panelScroll);
         var rects = ColumnRects((float)_x, (float)_w);
-        if (!UseColumns(settings))
-        {
-            var (left, width) = rects[0];
-            var yCursor = top0;
-            foreach (var id in settings.Widgets.Enabled)
-            {
-                var cardH = (float)WidgetCardHeight(id, settings);
-                if (cardH <= 0) continue;
-                yield return (id, left, yCursor, width, cardH);
-                yCursor += cardH + 12;
-            }
-            yield break;
-        }
-        var split = ColumnSplit(settings);
-        for (var c = 0; c < split.Count && c < rects.Length; c++)
+        var columns = PanelColumns(settings);
+        for (var c = 0; c < columns.Count && c < rects.Length; c++)
         {
             var yCursor = top0;
-            foreach (var id in split[c])
+            foreach (var (id, cardH) in columns[c])
             {
-                var cardH = (float)WidgetCardHeight(id, settings);
-                if (cardH <= 0) continue;
                 yield return (id, rects[c].Left, yCursor, rects[c].Width, cardH);
                 yCursor += cardH + 12;
             }
@@ -3332,6 +3595,9 @@ public sealed class IslandShell
     public string? WidgetCardAt(double xDip, double yDip)
     {
         if (_blend <= 0.5) return null;
+        // The stack is clipped to the band under the header; a card scrolled
+        // above it is no longer something the pointer can be over.
+        if (yDip < _y + PanelContentTop || yDip > _y + _h - PanelBottomPad) return null;
         foreach (var (id, left, top, width, height) in PanelCards())
         {
             // Hit the top the card is actually drawn at: during the 280ms reorder
@@ -3596,8 +3862,12 @@ public sealed class IslandShell
     /// <summary>Whether the pointer is inside a rect in the frame currently
     /// being drawn. DrawCard runs outside any control frame, so this is window
     /// space; taking the rect keeps the call honest if that ever changes.</summary>
-    private bool IsPointerOver(SKRect rect) =>
-        rect.Contains(new SKPoint((float)_pointerX, (float)_pointerY));
+    private bool IsPointerOver(SKRect rect)
+    {
+        var point = new SKPoint((float)_pointerX, (float)_pointerY);
+        if (_contentClip is { } clip && !clip.Contains(point)) return false;
+        return rect.Contains(point);
+    }
 
     private void DrawCardIconButton(SKCanvas canvas, float cx, float cy, string glyph, Action? action,
         double alpha = 1)
@@ -3846,9 +4116,9 @@ public sealed class IslandShell
     /// <summary>Whether the point is over the Now playing card's seek strip
     /// (only while the panel is expanded and the session actually supports
     /// seeking — otherwise the bar is display-only).</summary>
-    public bool MediaSeekHit(double xDip, double yDip) =>
-        _blend > 0.5 &&
-        _mediaSeekEnabled && _mediaTimelineRectScreen.Contains((float)xDip, (float)yDip);
+        public bool MediaSeekHit(double xDip, double yDip) =>
+        _blend > 0.5 && _mediaSeekEnabled && InPanelContentBand(yDip) &&
+        _mediaTimelineRectScreen.Contains((float)xDip, (float)yDip);
 
     public void BeginSeek(double xDip, double yDip)
     {
@@ -3879,8 +4149,15 @@ public sealed class IslandShell
     /// <summary>Whether the point is over the Now playing card's volume
     /// slider (only when the system-volume endpoint is available).</summary>
     public bool MediaVolumeHit(double xDip, double yDip) =>
-        _blend > 0.5 && _mediaVolumeAvailable &&
+        _blend > 0.5 && _mediaVolumeAvailable && InPanelContentBand(yDip) &&
         _mediaVolumeRectScreen.Contains((float)xDip, (float)yDip);
+
+    /// <summary>True while a point is inside the visible card band. The media
+    /// drag strips are cached screen rects (they are not buttons), so a card
+    /// scrolled under the header must be rejected here or its old strip would
+    /// seek from over another card.</summary>
+    private bool InPanelContentBand(double yDip) =>
+        yDip >= _y + PanelContentTop && yDip <= _y + _h - PanelBottomPad;
 
     public void BeginVolumeDrag(double xDip, double yDip)
     {
@@ -3951,6 +4228,14 @@ public sealed class IslandShell
             var local = inverse.MapPoint(new SKPoint((float)_pointerX * scale, (float)_pointerY * scale));
             _cursorX = local.X;
             _cursorY = local.Y;
+            // A control scrolled under the header is not under the pointer,
+            // even when its unclipped local rect says otherwise.
+            if (_contentClip is { } content &&
+                ((float)_pointerY < content.Top || (float)_pointerY > content.Bottom))
+            {
+                _cursorX = -1e6f;
+                _cursorY = -1e6f;
+            }
         }
         try
         {
@@ -4304,7 +4589,15 @@ public sealed class IslandShell
     private void RegisterButton(SKRect bounds, Action? action)
     {
         if (action is null) return;
-        _buttons.Add(new HitButton(ScreenRect(bounds), action));
+        var mapped = ScreenRect(bounds);
+        if (_contentClip is { } clip)
+        {
+            mapped = new SKRect(
+                Math.Max(mapped.Left, clip.Left), Math.Max(mapped.Top, clip.Top),
+                Math.Min(mapped.Right, clip.Right), Math.Min(mapped.Bottom, clip.Bottom));
+            if (mapped.Width <= 0 || mapped.Height <= 0) return;
+        }
+        _buttons.Add(new HitButton(mapped, action));
     }
 
     private static void FillRound(SKCanvas canvas, float x, float y, float w, float h, float r, Col color) =>
