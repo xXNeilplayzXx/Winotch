@@ -23,9 +23,49 @@
     --muted: #8a919b;
     --faint: #79808a;
     --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, "Cascadia Mono", monospace;
+    --surface: #17191d;
+    --surface-hover: #1b1e23;
+    --line-quiet: #262a31;
+    --line-hover: #343943;
+    --icon: #c9cfd7;
+    --icon-hover: #f2f4f7;
+    --tile: #191c21;
+    --tile-hover: #1e2227;
+    --tile-line: #24282f;
+    --tile-line-hover: #31363e;
+    --term: #d9dee5;
+    --key-ink: #7e8690;
+    --key-line: #262b32;
+    --avatar-1: #3c434d;
+    --avatar-2: #46505b;
+    --avatar-3: #525c68;
+    --avatar-ink: #e9edf1;
+    --join-bg: #171a1e;
+    --join-bg-hover: #1c2025;
+    --join-bg-press: #16191d;
+    --join-line: #2a2f37;
+    --join-line-hover: #363c45;
+    --join-ink: #e9edf1;
+    --join-icon: #a6aeb8;
+    --copy-ink: #6f7782;
+    --copy-hover: #e4e8ed;
+    --check-ink: #a9c2b0;
+    --ring-track: #23272e;
+    --ring-progress: #dee3e9;
+    --tick: #252931;
+    --tick-fill: #bcc3cd;
+    --weather-ink: #aab2bc;
+    --fc-ink: #9fa7b1;
+    --clip-ink: #d7dde4;
+    --chev: #4a515a;
+    --focus-ring: #5c6572;
+    --hover-tint: rgba(255, 255, 255, .05);
+    --hover-line: rgba(255, 255, 255, .06);
   }
   *, *::before, *::after { box-sizing: border-box; }
   html { height: 100%; }
+  /* the preview host injects its own badge into <html>; it is not part of the art */
+  html > div { display: none !important; }
   body {
     margin: 0;
     min-height: 100%;
@@ -56,7 +96,7 @@
   h2 { margin: 0; font: inherit; }
   p { margin: 0; }
   button { font: inherit; color: inherit; }
-  :focus-visible { outline: 2px solid #5c6572; outline-offset: 2px; }
+  :focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 
   /* Shell ------------------------------------------------------------- */
   .widget {
@@ -83,7 +123,7 @@
   .crumbs { display: flex; align-items: center; gap: 8px; font-size: 12.5px; }
   .crumb { color: var(--muted); }
   .crumb.is-current { color: var(--ink-2); font-weight: 500; }
-  .chev { width: 11px; height: 11px; color: #4a515a; }
+  .chev { width: 11px; height: 11px; color: var(--chev); }
   .meta {
     display: flex;
     align-items: center;
@@ -150,9 +190,9 @@
     transform: rotate(-90deg);
   }
   .ring circle { fill: none; stroke-width: 6; }
-  .ring-track { stroke: #23272e; }
+  .ring-track { stroke: var(--ring-track); }
   .ring-progress {
-    stroke: #dee3e9;
+    stroke: var(--ring-progress);
     stroke-linecap: round;
     transition: stroke-dashoffset .9s linear;
   }
@@ -198,13 +238,13 @@
     border-radius: 50%;
     display: grid;
     place-items: center;
-    border: 1px solid #262a31;
-    background: #17191d;
-    color: #c9cfd7;
+    border: 1px solid var(--line-quiet);
+    background: var(--surface);
+    color: var(--icon);
     cursor: pointer;
     transition: background .16s ease, border-color .16s ease, color .16s ease, transform .12s ease;
   }
-  .disc:hover { background: #1b1e23; border-color: #343943; color: #f2f4f7; }
+  .disc:hover { background: var(--surface-hover); border-color: var(--line-hover); color: var(--icon-hover); }
   .disc:active { transform: scale(.96); }
   .disc svg { width: 14px; height: 14px; }
   .i-play { display: none; }
@@ -241,15 +281,22 @@
     position: absolute;
     inset: 0;
     border-radius: 1px;
-    background-image: repeating-linear-gradient(90deg, #252931 0 3px, transparent 3px 7px);
+    background-image: repeating-linear-gradient(90deg, var(--tick) 0 3px, transparent 3px 7px);
   }
   .meter::after {
     width: var(--p, 0%);
-    background-image: repeating-linear-gradient(90deg, #bcc3cd 0 3px, transparent 3px 7px);
+    background-image: repeating-linear-gradient(90deg, var(--tick-fill) 0 3px, transparent 3px 7px);
   }
 
   /* Calendar ------------------------------------------------------------ */
-  .meeting { margin-top: 16px; }
+  .meeting-body {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 18px;
+    padding-top: 4px;
+  }
   .meeting-time {
     font-size: 21px;
     font-weight: 500;
@@ -270,8 +317,6 @@
     display: flex;
     align-items: center;
     gap: 10px;
-    margin-top: auto;
-    padding-top: 18px;
   }
   .stack { display: flex; }
   .avatar {
@@ -282,22 +327,22 @@
     display: grid;
     place-items: center;
     border: 2px solid var(--card);
-    background: #3c434d;
-    color: #e9edf1;
+    background: var(--avatar-1);
+    color: var(--avatar-ink);
     font-size: 9.5px;
     font-weight: 600;
     letter-spacing: .02em;
   }
   .avatar:first-child { margin-left: 0; }
-  .avatar.a2 { background: #46505b; }
-  .avatar.a3 { background: #525c68; }
+  .avatar.a2 { background: var(--avatar-2); }
+  .avatar.a3 { background: var(--avatar-3); }
   .attendee-more {
     font-size: 10.5px;
     color: var(--faint);
     font-variant-numeric: tabular-nums;
   }
   .join {
-    margin-top: 14px;
+    margin-top: 0;
     width: 100%;
     height: 40px;
     flex: none;
@@ -305,19 +350,19 @@
     align-items: center;
     justify-content: center;
     gap: 9px;
-    border: 1px solid #2a2f37;
+    border: 1px solid var(--join-line);
     border-radius: 10px;
-    background: #171a1e;
-    color: #e9edf1;
+    background: var(--join-bg);
+    color: var(--join-ink);
     font-size: 12.5px;
     font-weight: 500;
     letter-spacing: .01em;
     cursor: pointer;
     transition: background .16s ease, border-color .16s ease;
   }
-  .join:hover { background: #1c2025; border-color: #363c45; }
-  .join:active { background: #16191d; }
-  .join svg { width: 14px; height: 14px; color: #a6aeb8; }
+  .join:hover { background: var(--join-bg-hover); border-color: var(--join-line-hover); }
+  .join:active { background: var(--join-bg-press); }
+  .join svg { width: 14px; height: 14px; color: var(--join-icon); }
   /* Weather ------------------------------------------------------------- */
   .weather-read {
     display: flex;
@@ -336,7 +381,7 @@
     font-variant-numeric: tabular-nums;
   }
   .condition { font-size: 12.5px; color: var(--muted); }
-  .weather-icon { width: 38px; height: 38px; flex: none; margin-top: 4px; color: #aab2bc; }
+  .weather-icon { width: 38px; height: 38px; flex: none; margin-top: 4px; color: var(--weather-ink); }
   .forecast {
     margin-top: auto;
     display: grid;
@@ -353,7 +398,7 @@
   }
   .fc + .fc { border-left: 1px solid var(--line-soft); }
   .fc-time { font-size: 10px; color: var(--faint); letter-spacing: .02em; }
-  .fc svg { width: 14px; height: 14px; color: #9fa7b1; opacity: .85; }
+  .fc svg { width: 14px; height: 14px; color: var(--fc-ink); opacity: .85; }
   .fc b { font-size: 11.5px; font-weight: 500; color: var(--ink-2); }
 
   /* Clipboard ------------------------------------------------------------ */
@@ -379,7 +424,7 @@
     font-family: var(--mono);
     font-size: 11.5px;
     letter-spacing: -.01em;
-    color: #d7dde4;
+    color: var(--clip-ink);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -394,18 +439,18 @@
     place-items: center;
     border: 1px solid transparent;
     background: transparent;
-    color: #6f7782;
+    color: var(--copy-ink);
     cursor: pointer;
     transition: color .15s ease, background .15s ease, border-color .15s ease, transform .12s ease;
   }
   .copy:hover {
-    color: #e4e8ed;
-    background: rgba(255, 255, 255, .05);
-    border-color: rgba(255, 255, 255, .06);
+    color: var(--copy-hover);
+    background: var(--hover-tint);
+    border-color: var(--hover-line);
   }
   .copy:active { transform: scale(.94); }
   .copy svg { width: 13px; height: 13px; }
-  .copy .i-check { display: none; color: #a9c2b0; }
+  .copy .i-check { display: none; color: var(--check-ink); }
   .copy.is-copied .i-glyph { display: none; }
   .copy.is-copied .i-check { display: block; }
   /* Apps ----------------------------------------------------------------- */
@@ -435,12 +480,12 @@
     border-radius: 12px;
     display: grid;
     place-items: center;
-    border: 1px solid #24282f;
-    background: #191c21;
-    color: #d2d8e0;
+    border: 1px solid var(--tile-line);
+    background: var(--tile);
+    color: var(--icon);
     transition: background .16s ease, border-color .16s ease, transform .14s ease;
   }
-  .app:hover .tile { background: #1e2227; border-color: #31363e; transform: translateY(-1px); }
+  .app:hover .tile { background: var(--tile-hover); border-color: var(--tile-line-hover); transform: translateY(-1px); }
   .app:active .tile,
   .app.is-pressed .tile { transform: translateY(0) scale(.97); }
   .tile svg { width: 22px; height: 22px; }
@@ -449,16 +494,16 @@
     font-size: 15px;
     font-weight: 600;
     letter-spacing: .02em;
-    color: #d9dee5;
+    color: var(--term);
   }
   .name { font-size: 10.5px; color: var(--ink-3); letter-spacing: .01em; }
   .key {
     font-family: var(--mono);
     font-size: 9px;
     line-height: 1;
-    color: #7e8690;
+    color: var(--key-ink);
     padding: 3px 5px;
-    border: 1px solid #262b32;
+    border: 1px solid var(--key-line);
     border-radius: 5px;
     background: rgba(255, 255, 255, .02);
   }
@@ -470,13 +515,10 @@
       grid-template-rows: auto;
     }
     .card { min-height: 208px; }
-    .card-focus, .card-system, .card-calendar { min-height: 300px; }
     .card-focus { min-height: 340px; }
-    .card-apps { grid-column: span 2; }
   }
   @media (max-width: 620px) {
     .grid { grid-template-columns: minmax(0, 1fr); }
-    .card-apps { grid-column: auto; }
     .bar { padding: 2px 8px 12px; }
     .meta { gap: 10px; }
   }
@@ -502,7 +544,7 @@
       <span class="battery">
         <svg viewBox="0 0 22 11" aria-hidden="true">
           <rect x=".7" y=".7" width="16.6" height="9.6" rx="2.6" fill="none" stroke="currentColor" stroke-width="1.3" />
-          <rect x="2.5" y="2.5" width="12" height="6" rx="1.4" fill="currentColor" />
+          <rect x="2.5" y="2.5" width="12.9" height="6" rx="1.4" fill="currentColor" />
           <path d="M19.6 3.8v3.4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
         </svg>
         84%
@@ -596,26 +638,28 @@
         <h2 class="card-title" id="calendar-title">Calendar</h2>
         <span class="head-meta">in 42 min</span>
       </div>
-      <div class="meeting">
-        <p class="meeting-time">11:00 AM</p>
-        <p class="meeting-title">Product Review</p>
-        <p class="meeting-meta">Studio 3 · 45 min</p>
-      </div>
-      <div class="attendees" aria-label="4 attendees">
-        <div class="stack" aria-hidden="true">
-          <span class="avatar a1">MK</span>
-          <span class="avatar a2">JR</span>
-          <span class="avatar a3">AL</span>
+      <div class="meeting-body">
+        <div class="meeting">
+          <p class="meeting-time">11:00 AM</p>
+          <p class="meeting-title">Product Review</p>
+          <p class="meeting-meta">Studio 3 · 45 min</p>
         </div>
-        <span class="attendee-more">+2</span>
+        <div class="attendees" aria-label="4 attendees">
+          <div class="stack" aria-hidden="true">
+            <span class="avatar a1">MK</span>
+            <span class="avatar a2">JR</span>
+            <span class="avatar a3">AL</span>
+          </div>
+          <span class="attendee-more">+2</span>
+        </div>
+        <button class="join" type="button">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="1.6" y="3.6" width="8.8" height="8.8" rx="2.1" />
+            <path d="m10.4 6.7 4-2.4v7.4l-4-2.4" />
+          </svg>
+          Join call
+        </button>
       </div>
-      <button class="join" type="button">
-        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <rect x="1.6" y="3.6" width="8.8" height="8.8" rx="2.1" />
-          <path d="m10.4 6.7 4-2.4v7.4l-4-2.4" />
-        </svg>
-        Join call
-      </button>
     </section>
 
     <section class="card" aria-labelledby="weather-title">
@@ -643,16 +687,16 @@
         <div class="fc" aria-label="11 AM, 68 degrees, sunny">
           <span class="fc-time">11 AM</span>
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" aria-hidden="true">
-            <circle cx="8" cy="8" r="2.9" />
-            <path d="M8 1.7v1.3M8 13v1.3M1.7 8h1.3M13 8h1.3" />
+            <circle cx="8" cy="8" r="3.3" />
+            <path d="M8 1.9v1.3M8 12.8v1.3M1.9 8h1.3M12.8 8h1.3" />
           </svg>
           <b>68°</b>
         </div>
         <div class="fc" aria-label="12 PM, 67 degrees, sunny">
           <span class="fc-time">12 PM</span>
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" aria-hidden="true">
-            <circle cx="8" cy="8" r="2.9" />
-            <path d="M8 1.7v1.3M8 13v1.3M1.7 8h1.3M13 8h1.3" />
+            <circle cx="8" cy="8" r="3.3" />
+            <path d="M8 1.9v1.3M8 12.8v1.3M1.9 8h1.3M12.8 8h1.3" />
           </svg>
           <b>67°</b>
         </div>
@@ -751,12 +795,8 @@
         </button>
         <button class="app" type="button" title="Open Figma (⌘3)">
           <span class="tile">
-            <svg viewBox="0 0 16 24" fill="currentColor" aria-hidden="true">
-              <path d="M4 0h4v8H4a4 4 0 0 1 0-8Z" />
-              <path d="M8 0h4a4 4 0 0 1 0 8H8V0Z" />
-              <path d="M4 8h4v8H4a4 4 0 0 1 0-8Z" />
-              <circle cx="12" cy="12" r="4" />
-              <path d="M4 16h4v8H4a4 4 0 0 1 0-8Z" />
+            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path d="M15.852 8.981h-4.588V0h4.588c2.476 0 4.49 2.014 4.49 4.49s-2.014 4.491-4.49 4.491zM12.735 7.51h3.117c1.665 0 3.019-1.355 3.019-3.019s-1.355-3.019-3.019-3.019h-3.117V7.51zm0 1.471H8.148c-2.476 0-4.49-2.014-4.49-4.49S5.672 0 8.148 0h4.588v8.981zm-4.587-7.51c-1.665 0-3.019 1.355-3.019 3.019s1.354 3.02 3.019 3.02h3.117V1.471H8.148zm4.587 15.019H8.148c-2.476 0-4.49-2.014-4.49-4.49s2.014-4.49 4.49-4.49h4.588v8.98zM8.148 8.981c-1.665 0-3.019 1.355-3.019 3.019s1.355 3.019 3.019 3.019h3.117V8.981H8.148zM8.172 24c-2.489 0-4.515-2.014-4.515-4.49s2.014-4.49 4.49-4.49h4.588v4.441c0 2.503-2.047 4.539-4.563 4.539zm-.024-7.51a3.023 3.023 0 0 0-3.019 3.019c0 1.665 1.365 3.019 3.044 3.019 1.705 0 3.093-1.376 3.093-3.068v-2.97H8.148zm7.704 0h-.098c-2.476 0-4.49-2.014-4.49-4.49s2.014-4.49 4.49-4.49h.098c2.476 0 4.49 2.014 4.49 4.49s-2.014 4.49-4.49 4.49zm-.097-7.509c-1.665 0-3.019 1.355-3.019 3.019s1.355 3.019 3.019 3.019h.098c1.665 0 3.019-1.355 3.019-3.019s-1.355-3.019-3.019-3.019h-.098z" />
             </svg>
           </span>
           <span class="name">Figma</span>
@@ -765,10 +805,7 @@
         <button class="app" type="button" title="Open Slack (⌘4)">
           <span class="tile">
             <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-              <rect x="1" y="4.5" width="12" height="5" rx="2.5" />
-              <rect x="14.5" y="1" width="5" height="12" rx="2.5" />
-              <rect x="11" y="14.5" width="12" height="5" rx="2.5" />
-              <rect x="4.5" y="11" width="5" height="12" rx="2.5" />
+              <path d="M5.042 15.165a2.53 2.53 0 0 1-2.52 2.523A2.53 2.53 0 0 1 0 15.165a2.527 2.527 0 0 1 2.522-2.52h2.52zm1.271 0a2.527 2.527 0 0 1 2.521-2.52 2.527 2.527 0 0 1 2.521 2.52v6.313A2.53 2.53 0 0 1 8.834 24a2.53 2.53 0 0 1-2.521-2.522zM8.834 5.042a2.53 2.53 0 0 1-2.521-2.52A2.53 2.53 0 0 1 8.834 0a2.53 2.53 0 0 1 2.521 2.522v2.52zm0 1.271a2.53 2.53 0 0 1 2.521 2.521 2.53 2.53 0 0 1-2.521 2.521H2.522A2.53 2.53 0 0 1 0 8.834a2.53 2.53 0 0 1 2.522-2.521zm10.122 2.521a2.53 2.53 0 0 1 2.522-2.521A2.53 2.53 0 0 1 24 8.834a2.53 2.53 0 0 1-2.522 2.521h-2.522zm-1.268 0a2.53 2.53 0 0 1-2.523 2.521 2.527 2.527 0 0 1-2.52-2.521V2.522A2.527 2.527 0 0 1 15.165 0a2.53 2.53 0 0 1 2.523 2.522zm-2.523 10.122a2.53 2.53 0 0 1 2.523 2.522A2.53 2.53 0 0 1 15.165 24a2.527 2.527 0 0 1-2.52-2.522v-2.522zm0-1.268a2.527 2.527 0 0 1-2.52-2.523 2.526 2.526 0 0 1 2.52-2.52h6.313A2.527 2.527 0 0 1 24 15.165a2.53 2.53 0 0 1-2.522 2.523z" />
             </svg>
           </span>
           <span class="name">Slack</span>
@@ -786,7 +823,15 @@
     const skip = document.getElementById('skip');
 
     const SESSION = 50 * 60;
+    const SESSIONS = 4;
+    const headMeta = document.querySelector('.card-focus .head-meta');
+    const note = document.querySelector('.timer-note');
+
+    const toClock = (date) => date.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+
     let remaining = 18 * 60 + 42;
+    let endsAt = new Date(2026, 11, 4, 16, 1, 0);
+    let session = 3;
     let running = true;
 
     const paint = () => {
@@ -794,6 +839,8 @@
       const seconds = String(remaining % 60).padStart(2, '0');
       countdown.textContent = minutes + ':' + seconds;
       ring.style.strokeDashoffset = String((remaining / SESSION) * 100);
+      headMeta.textContent = session + ' / ' + SESSIONS;
+      note.textContent = remaining === 0 ? 'Session complete' : 'Ends at ' + toClock(endsAt);
       toggle.classList.toggle('is-paused', !running);
       toggle.setAttribute('aria-label', running ? 'Pause session' : 'Resume session');
       toggle.setAttribute('aria-pressed', String(!running));
@@ -805,17 +852,26 @@
     setInterval(() => {
       if (!running || remaining === 0) return;
       remaining -= 1;
+      if (remaining === 0) running = false;
       paint();
     }, 1000);
 
     toggle.addEventListener('click', () => {
-      if (remaining === 0) remaining = SESSION;
-      running = !running;
+      if (remaining === 0) {
+        endsAt = new Date(Date.now() + SESSION * 1000);
+        remaining = SESSION;
+        running = true;
+      } else {
+        running = !running;
+      }
       paint();
     });
 
     skip.addEventListener('click', () => {
+      const now = endsAt.getTime() - remaining * 1000;
+      session = (session % SESSIONS) + 1;
       remaining = SESSION;
+      endsAt = new Date(now + SESSION * 1000);
       running = true;
       paint();
     });
@@ -845,17 +901,9 @@
     const press = (app) => {
       app.classList.add('is-pressed');
       clearTimeout(app.pressTimer);
-      app.pressTimer = setTimeout(() => app.classList.remove('is-pressed'), 180);
+      app.pressTimer = setTimeout(() => app.classList.remove('is-pressed'), 240);
     };
     apps.forEach((app) => app.addEventListener('click', () => press(app)));
-    document.addEventListener('keydown', (event) => {
-      if (!(event.metaKey || event.ctrlKey)) return;
-      const index = Number(event.key) - 1;
-      if (index >= 0 && index < apps.length) {
-        event.preventDefault();
-        press(apps[index]);
-      }
-    });
   })();
 </script>
 </body>
