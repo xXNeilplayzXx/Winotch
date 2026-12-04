@@ -164,14 +164,61 @@ public static class TextKit
             IsAntialias = true,
         };
 
-    /// <summary>Draw text left-aligned; (x, y) is the top-left of the text box.</summary>
+    /// <summary>Draw text left-aligned; (x, y) is the top-left of the text box.
+    ///
+    /// <paramref name="tracking"/> is letter spacing in pixels. Small caps
+    /// labels set solid at 8–9px read as a smudge; half a pixel of tracking is
+    /// what makes them legible without turning them into a shout. Leave it at
+    /// zero for body copy — only kickers and display sizes want it.</summary>
     public static void Draw(SKCanvas canvas, string text, float x, float y,
-        float size, Col color, SKTypeface? face = null)
+        float size, Col color, SKTypeface? face = null, float tracking = 0)
     {
         if (string.IsNullOrEmpty(text)) return;
         using var paint = NewPaint(size, face ?? Regular, color);
         var baseline = y - paint.FontMetrics.Ascent;
-        canvas.DrawText(text, x, baseline, paint);
+        if (Math.Abs(tracking) < 0.01f)
+        {
+            canvas.DrawText(text, x, baseline, paint);
+            return;
+        }
+        DrawRun(canvas, paint, TextElements(text), x, baseline, tracking);
+    }
+
+    /// <summary>Width of a string drawn with <paramref name="tracking"/> — the
+    /// tracking applies between glyphs but not after the last one, so a
+    /// right-aligned kicker lands exactly on its margin.</summary>
+    public static float MeasureTracked(string text, float size, SKTypeface face, float tracking)
+    {
+        if (string.IsNullOrEmpty(text)) return 0;
+        using var paint = NewPaint(size, face, Col.White);
+        if (Math.Abs(tracking) < 0.01f) return paint.MeasureText(text);
+        var glyphs = TextElements(text);
+        var total = tracking * (glyphs.Count - 1);
+        foreach (var glyph in glyphs) total += paint.MeasureText(glyph);
+        return total;
+    }
+
+    /// <summary>Draw a pre-split run of text elements, advancing by each
+    /// element's own width plus the tracking. Text elements rather than chars:
+    /// a surrogate pair or a letter with its combining mark is one glyph run,
+    /// and drawing its halves separately produces two broken marks.</summary>
+    private static void DrawRun(SKCanvas canvas, SKPaint paint, List<string> glyphs,
+        float x, float baseline, float tracking)
+    {
+        for (var i = 0; i < glyphs.Count; i++)
+        {
+            canvas.DrawText(glyphs[i], x, baseline, paint);
+            x += paint.MeasureText(glyphs[i]) + tracking;
+        }
+    }
+
+    /// <summary>Split text into its glyph runs (see <see cref="DrawRun"/>).</summary>
+    private static List<string> TextElements(string text)
+    {
+        var glyphs = new List<string>();
+        var walker = StringInfo.GetTextElementEnumerator(text);
+        while (walker.MoveNext()) glyphs.Add((string)walker.Current);
+        return glyphs;
     }
 
     /// <summary>Draw text left-aligned on x with its line centred on centerY —
@@ -214,30 +261,13 @@ public static class TextKit
 
         // Place each glyph by hand so the tracking applies between letters but
         // not after the last one, and centre the spaced string rather than the
-        // natural one. Text elements, not chars: a surrogate pair or a letter
-        // plus its combining mark is one glyph run, and drawing its halves
-        // separately would produce two broken marks.
-        var glyphs = new List<string>();
-        var walker = StringInfo.GetTextElementEnumerator(text);
-        while (walker.MoveNext()) glyphs.Add((string)walker.Current);
-
-        // Measure each element once and centre on their sum: the whole string's
-        // measure includes kerning that per-glyph placement does not, so using
-        // it here would bias the block a pixel or two off centre.
-        var widths = new float[glyphs.Count];
+        // natural one. Measure each element once and centre on their sum: the
+        // whole string's measure includes kerning that per-glyph placement does
+        // not, so using it here would bias the block a pixel or two off centre.
+        var glyphs = TextElements(text);
         var total = tracking * (glyphs.Count - 1);
-        for (var i = 0; i < glyphs.Count; i++)
-        {
-            widths[i] = paint.MeasureText(glyphs[i]);
-            total += widths[i];
-        }
-
-        var x = centerX - total / 2;
-        for (var i = 0; i < glyphs.Count; i++)
-        {
-            canvas.DrawText(glyphs[i], x, baseline, paint);
-            x += widths[i] + tracking;
-        }
+        foreach (var glyph in glyphs) total += paint.MeasureText(glyph);
+        DrawRun(canvas, paint, glyphs, centerX - total / 2, baseline, tracking);
     }
 
     /// <summary>Draw text word-wrapped to maxWidth, starting at the top-left

@@ -719,6 +719,16 @@ public sealed record WidgetSettings
         ["inbox"] = "Notification inbox",
     };
 
+    /// <summary>The short kicker a widget card prints in its header. Only the
+    /// two names too long for an 8.5px tracked caption differ from <see
+    /// cref="Labels"/>, which stays descriptive for Settings and Setup.</summary>
+    public static string CardTitle(string id) => id switch
+    {
+        "calendar" => "Calendar",
+        "inbox" => "Inbox",
+        _ => Labels.TryGetValue(id, out var label) ? label : id,
+    };
+
     public List<string> Enabled { get; init; } = new(DefaultEnabled);
     public string Notes { get; init; } = "";
     public WeatherWidgetConfig Weather { get; init; } = new();

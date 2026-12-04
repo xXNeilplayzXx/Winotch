@@ -37,14 +37,14 @@ const DARK = {
   light: false,
   ink: '#14120F', panelTop: '#1B1814', panelBottom: '#141110',
   text: '#F4EFE6', muted: '#BDB5A8', accent: '#E8DFCE',
-  card: '#221E19', cardHover: '#2B261F', stroke: '#3B342B',
+  card: '#221E19', cardHover: '#2B261F', stroke: '#3B342B', hairline: '#2A2520',
   ok: '#7FA882', warn: '#D2A05F', danger: '#D4766A',
 };
 const LIGHT = {
   light: true,
   ink: '#1B1712', panelTop: '#F7F3EA', panelBottom: '#EDE7DB',
   text: '#1B1712', muted: '#6C6458', accent: '#1B1712',
-  card: '#FFFDF8', cardHover: '#F1EBDF', stroke: '#D5CCBC',
+  card: '#FFFDF8', cardHover: '#F1EBDF', stroke: '#D5CCBC', hairline: '#E4DCCD',
   ok: '#3F7350', warn: '#8A5F20', danger: '#A6453A',
 };
 // GlassPalette.Dark — GlossyGlass.cs
@@ -337,8 +337,23 @@ function drawPill(t, opt = {}) {
 /* ── panel ──────────────────────────────────────────────────────────────── */
 function cardBase(x, y, w, h, t, glass) {
   if (!glass) {
+    // A slip of paper on the ink sheet: the fill is the card, the light is a
+    // soft sheen across the top, and the edge is brightest where it lands and
+    // gone by the bottom. An even border is what made the stack a grid of boxes.
     fillRR(x, y, w, h, 13, t.card);
-    strokeRR(x, y, w, h, 13, rgba(t.stroke, .36), 1);
+    ctx.save();
+    ctx.clip(pathRR(x, y, w, h, 13));
+    const sheenH = Math.min(h * .45, 44);
+    const sheen = ctx.createLinearGradient(0, y, 0, y + sheenH);
+    sheen.addColorStop(0, rgba(t.text, .035));
+    sheen.addColorStop(1, rgba(t.text, 0));
+    ctx.fillStyle = sheen; ctx.fillRect(x, y, w, sheenH);
+    ctx.restore();
+    const edge = ctx.createLinearGradient(0, y, 0, y + h);
+    edge.addColorStop(0, rgba(t.text, .13));
+    edge.addColorStop(1, rgba(t.stroke, .34));
+    ctx.strokeStyle = edge; ctx.lineWidth = 1;
+    ctx.stroke(pathRR(x, y, w, h, 13));
   } else {
     const g = ctx.createLinearGradient(0, y, 0, y + h);
     g.addColorStop(0, rgba(GLASS.cardTop, .9));
@@ -373,104 +388,368 @@ function drawGear(cx, cy, s, color) {
   ctx.fill('evenodd');
 }
 
-function cardIcons(x, y, w, t, alpha) {
-  const cy = y + 18;
-  const stroke = rgba(t.text, .42 * alpha);
-  ctx.strokeStyle = stroke; ctx.lineWidth = 1.2; ctx.lineCap = 'round';
-  const right = x + w;
-  // up, down, gear, close — the order the app draws them
-  [[right - 104, 'up'], [right - 76, 'down'], [right - 48, 'gear'], [right - 20, 'close']].forEach(([cx, kind]) => {
-    const s = 3.6;
-    ctx.beginPath();
-    if (kind === 'up') { ctx.moveTo(cx - s, cy + 2); ctx.lineTo(cx, cy - 2.4); ctx.lineTo(cx + s, cy + 2); }
-    if (kind === 'down') { ctx.moveTo(cx - s, cy - 2); ctx.lineTo(cx, cy + 2.4); ctx.lineTo(cx + s, cy - 2); }
-    if (kind === 'close') { ctx.moveTo(cx - s, cy - s); ctx.lineTo(cx + s, cy + s); ctx.moveTo(cx + s, cy - s); ctx.lineTo(cx - s, cy + s); }
-    ctx.stroke();
-    if (kind === 'gear') drawGear(cx, cy, 5.4, rgba(t.text, .42 * alpha));
+// The resting header: a tracked kicker on the left, the card's quiet status on
+// the right. In the app the management controls fade into the status slot on
+// hover, which is why the resting panel carries no permanent glyph band.
+function cardHeader(x, y, w, t, title, meta) {
+  label(title, x + 16, y + 18, 8.5, t.muted, { mono: true, letter: .55, maxW: w - 142 });
+  if (!meta) return;
+  const text = fitText(meta, 104, 8.5, '400', true);
+  const mw = measure(text, 8.5, '400', true) + .35 * Math.max(0, text.length - 1);
+  label(text, x + w - 16 - mw, y + 18, 8.5, t.muted, { mono: true, letter: .35 });
+}
+
+function drawClockCard(x, y, w, h, t, glass) {
+  cardBase(x, y, w, h, t, glass);
+  cardHeader(x, y, w, t, 'CLOCK', '');
+  // IslandShell: DrawClockWidget — 34px semibold, −1px tracking, at top + 28;
+  // the date stays under it as a tracked mono line, not a second big label.
+  label('09:41', x + 16, y + 61, 34, t.text, { weight: '600', letter: -1 });
+  label('WED, DEC 3', x + 18, y + 79, 9.5, t.muted, { mono: true, letter: .5, alpha: .95 });
+}
+
+function drawSystemCard(x, y, w, h, t, glass) {
+  cardBase(x, y, w, h, t, glass);
+  cardHeader(x, y, w, t, 'SYSTEM STATS', '');
+  // One row per metric: tracked label, value, hairline poured to the level.
+  [['CPU', '18%', .18], ['MEM', '42%', .42]].forEach(([key, value, level], i) => {
+    const ry = y + 32 + i * 24;
+    label(key, x + 16, ry + 10.5, 9, t.muted, { mono: true, letter: .5 });
+    label(value, x + w - 16, ry + 11.8, 10.5, t.text, { mono: true, align: 'right' });
+    // Fill only, no trough: a groove under a label reads as an input underline.
+    levelBar(x + 16, ry + 18, w - 32, 2, level, t.text, 0, t.accent, .6);
   });
 }
 
-function drawMediaCard(x, y, w, h, t, glass) {
-  cardBase(x, y, w, h, t, glass);
-  label('NOW PLAYING', x + 22, y + 18, 8.5, t.muted, { mono: true, letter: .5, maxW: 230 });
-  cardIcons(x, y, w, t, glass ? .9 : .42);
+function drawSpeaker(cx, cy, color) {
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(cx - 5, cy - 2.6); ctx.lineTo(cx - 2, cy - 2.6); ctx.lineTo(cx + 1.6, cy - 6.2);
+  ctx.lineTo(cx + 1.6, cy + 6.2); ctx.lineTo(cx - 2, cy + 2.6); ctx.lineTo(cx - 5, cy + 2.6);
+  ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = color; ctx.lineWidth = 1.2; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.arc(cx + 1.6, cy, 5, -Math.PI / 3, Math.PI / 3); ctx.stroke();
+}
 
-  const artX = x + 18, artY = y + 34, art = 56;
+/* The management cluster, in its revealed state: ✕ ⚙ ↓ ↑ out of the same
+   right-hand slot the status line uses at rest. Only live arrows are drawn,
+   which is why the cluster is four here and three on the end cards. */
+function cardHeaderControls(x, y, w, t, count = 4) {
+  const cy = y + 18, right = x + w, s = 4.4;
+  const glyphs = ['close', 'gear', 'down', 'up'].slice(0, count);
+  glyphs.forEach((kind, i) => {
+    const cx = right - 20 - 28 * i;
+    ctx.strokeStyle = rgba(t.text, .82); ctx.lineWidth = 1.4; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    if (kind === 'close') {
+      ctx.beginPath(); ctx.moveTo(cx - s, cy - s); ctx.lineTo(cx + s, cy + s);
+      ctx.moveTo(cx + s, cy - s); ctx.lineTo(cx - s, cy + s); ctx.stroke();
+    } else if (kind === 'gear') {
+      drawGear(cx, cy, 6.4, rgba(t.text, .82));
+    } else {
+      const d = kind === 'down' ? 1 : -1;
+      ctx.beginPath(); ctx.moveTo(cx - 4, cy - 2.5 * d); ctx.lineTo(cx, cy + 2.5 * d);
+      ctx.lineTo(cx + 4, cy - 2.5 * d); ctx.stroke();
+    }
+  });
+}
+
+function drawMediaCard(x, y, w, h, t, glass, hover) {
+  const right = x + w;
+  cardBase(x, y, w, h, t, glass);
+  if (hover) {
+    // No status while the controls are in the slot: they are the same slot.
+    label('NOW PLAYING', x + 16, y + 18, 8.5, t.muted, { mono: true, letter: .55 });
+    cardHeaderControls(x, y, w, t);
+  } else {
+    cardHeader(x, y, w, t, 'NOW PLAYING', '');
+  }
+
+  const artX = x + 16, artY = y + 27, art = 42;
   const ag = ctx.createLinearGradient(artX, artY, artX + art, artY + art);
   ag.addColorStop(0, '#7A644C'); ag.addColorStop(.55, '#4A3B2C'); ag.addColorStop(1, '#2A211A');
-  fillRR(artX, artY, art, art, 10, ag);
-  ctx.save(); ctx.clip(pathRR(artX, artY, art, art, 10));
+  fillRR(artX, artY, art, art, 8, ag);
+  ctx.save(); ctx.clip(pathRR(artX, artY, art, art, 8));
   ctx.strokeStyle = 'rgba(244,239,230,0.20)'; ctx.lineWidth = 1;
-  ctx.beginPath(); ctx.arc(artX + art / 2, artY + art / 2, 17, 0, Math.PI * 2); ctx.stroke();
-  ctx.beginPath(); ctx.arc(artX + art / 2, artY + art / 2, 8, 0, Math.PI * 2); ctx.stroke();
+  ctx.beginPath(); ctx.arc(artX + art / 2, artY + art / 2, 13, 0, Math.PI * 2); ctx.stroke();
+  ctx.beginPath(); ctx.arc(artX + art / 2, artY + art / 2, 6, 0, Math.PI * 2); ctx.stroke();
   ctx.fillStyle = 'rgba(244,239,230,0.75)';
-  ctx.beginPath(); ctx.arc(artX + art / 2, artY + art / 2, 2.4, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(artX + art / 2, artY + art / 2, 2, 0, Math.PI * 2); ctx.fill();
   const shine = ctx.createLinearGradient(artX, artY, artX + art, artY + art);
   shine.addColorStop(0, 'rgba(255,255,255,0.12)'); shine.addColorStop(1, 'rgba(255,255,255,0)');
   ctx.fillStyle = shine; ctx.fillRect(artX, artY, art, art);
   ctx.restore();
 
   const tx = artX + art + 12;
-  label('Weightless', tx, y + 50, 12.5, t.text, { weight: '600' });
-  label('Marconi Union', tx, y + 66, 10.5, t.muted);
-  // pause glyph, quiet
-  ctx.strokeStyle = rgba(t.text, .55); ctx.lineWidth = 1.4; ctx.lineCap = 'round';
-  ctx.beginPath(); ctx.moveTo(x + w - 26, y + 42); ctx.lineTo(x + w - 26, y + 52);
-  ctx.moveTo(x + w - 20, y + 42); ctx.lineTo(x + w - 20, y + 52); ctx.stroke();
+  label('Weightless', tx, y + 43.4, 12.5, t.text, { weight: '600', maxW: 198 });
+  label('Marconi Union', tx, y + 58.6, 10, t.muted, { maxW: 198 });
 
-  const barX = tx, barW = x + w - 18 - tx;
-  levelBar(barX, y + 84, barW, 3, 0.14, t.text, .12, t.text, .34);
-  ctx.beginPath(); ctx.arc(barX + barW * 0.14, y + 85.5, 3.4, 0, Math.PI * 2);
-  ctx.fillStyle = t.text; ctx.fill();
-  label('1:12', barX, y + 102, 9, t.muted, { mono: true });
-  label('8:13', barX + barW, y + 102, 9, t.muted, { mono: true, align: 'right' });
+  // Transport: two quiet buttons and one solid disc — there is one obvious
+  // thing to press.
+  const cy = y + 48, onAccent = t.light ? '#FFFDF8' : '#17130F';
+  ctx.strokeStyle = rgba(t.text, .78); ctx.lineWidth = 1.3; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  // prev: bar then a left-pointing triangle; next mirrors it.
+  const pv = right - 72, nx = right - 16;
+  ctx.beginPath(); ctx.moveTo(pv - 4, cy - 5); ctx.lineTo(pv - 4, cy + 5); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(pv + 5, cy - 5); ctx.lineTo(pv - 1, cy); ctx.lineTo(pv + 5, cy + 5); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(nx + 4, cy - 5); ctx.lineTo(nx + 4, cy + 5); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(nx - 5, cy - 5); ctx.lineTo(nx + 1, cy); ctx.lineTo(nx - 5, cy + 5); ctx.stroke();
+  ctx.beginPath(); ctx.arc(right - 44, cy, 14, 0, Math.PI * 2);
+  ctx.fillStyle = rgba(t.accent, .95); ctx.fill();
+  ctx.fillStyle = onAccent;
+  ctx.fillRect(right - 47.15, cy - 5, 1.7, 10);
+  ctx.fillRect(right - 44.25, cy - 5, 1.7, 10);
+
+  // Timeline with its times inline, so seeking never covers the track.
+  const elapsed = '1:12', total = '8:13';
+  const ew = measure(elapsed, 8.5, '400', true), tw = measure(total, 8.5, '400', true);
+  label(elapsed, x + 16, y + 82, 8.5, t.muted, { mono: true, alpha: .9 });
+  label(total, right - 16, y + 82, 8.5, t.muted, { mono: true, align: 'right', alpha: .9 });
+  const tl = x + 16 + ew + 7, tr = right - 16 - tw - 7;
+  levelBar(tl, y + 82, tr - tl, 2, .14, t.text, .12, t.text, .94);
+
+  // Volume row: mute, slider, value.
+  const vy = y + 97, vol = '64%';
+  const vw = measure(vol, 9, '600');
+  drawSpeaker(x + 16, vy, rgba(t.text, .78));
+  label(vol, right - 16, y + 99.6, 9, t.muted, { weight: '600', align: 'right' });
+  levelBar(x + 34, vy - 1.5, right - 16 - vw - 8 - (x + 34), 3, .64, t.hairline, 1, t.accent, .9);
 }
 
 function drawWeatherCard(x, y, w, h, t, glass) {
   cardBase(x, y, w, h, t, glass);
-  label('WEATHER', x + 22, y + 18, 8.5, t.muted, { mono: true, letter: .5, maxW: 230 });
-  cardIcons(x, y, w, t, glass ? .9 : .42);
+  // The city is the card's status now, not a line repeated under the sky.
+  cardHeader(x, y, w, t, 'WEATHER', 'LONDON');
 
-  label('14°', x + 20, y + 76, 32, t.text, { weight: '600', letter: -0.8 });
-  label('Partly cloudy', x + 22, y + 96, 11, t.muted);
-  label('London · H 16°  L 9°', x + 22, y + 116, 9.5, t.muted, { mono: true, alpha: .9 });
+  label('14°', x + 16, y + 58, 30, t.text, { weight: '600', letter: -.8 });
+  label('Partly cloudy', x + 18, y + 79, 11, t.muted);
+  label('H 16°   L 9°', x + w - 16, y + 82, 9, t.muted, { mono: true, align: 'right', letter: .3 });
+  label('FEELS 13°', x + 16, y + 104.5, 9, t.muted, { mono: true, letter: .4 });
 
-  const cx = x + w - 54, cy = y + 62;
+  const cx = x + w - 46, cy = y + 50;
   ctx.save();
-  const sun = ctx.createRadialGradient(cx - 6, cy - 8, 2, cx - 6, cy - 8, 18);
+  const sun = ctx.createRadialGradient(cx - 5, cy - 7, 2, cx - 5, cy - 7, 16);
   sun.addColorStop(0, rgba(t.warn, .85)); sun.addColorStop(1, rgba(t.warn, 0));
-  ctx.fillStyle = sun; ctx.beginPath(); ctx.arc(cx - 6, cy - 8, 17, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = sun; ctx.beginPath(); ctx.arc(cx - 5, cy - 7, 15, 0, Math.PI * 2); ctx.fill();
   ctx.fillStyle = rgba(t.warn, .9);
-  ctx.beginPath(); ctx.arc(cx - 6, cy - 8, 8, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(cx - 5, cy - 7, 7, 0, Math.PI * 2); ctx.fill();
   ctx.fillStyle = rgba(t.text, t.light ? .72 : .58);
   ctx.beginPath();
-  ctx.arc(cx, cy + 4, 10, Math.PI * .5, Math.PI * 1.5);
-  ctx.arc(cx + 10, cy - 1, 7, Math.PI, Math.PI * 1.85);
-  ctx.arc(cx + 20, cy + 4, 9, Math.PI * 1.5, Math.PI * .5);
+  ctx.arc(cx, cy + 4, 9, Math.PI * .5, Math.PI * 1.5);
+  ctx.arc(cx + 9, cy, 6, Math.PI, Math.PI * 1.85);
+  ctx.arc(cx + 18, cy + 4, 8, Math.PI * 1.5, Math.PI * .5);
   ctx.closePath(); ctx.fill();
   ctx.restore();
 }
 
-function drawFocusCard(x, y, w, h, t, glass) {
+/* ── the cards the four-card panel cannot show ──────────────────────────── */
+/* One chip, drawn the way DrawChip does: an outline at rest and the accent
+   when selected. The hover fill is a pointer state, so it is not in a still. */
+function cardChipAt(text, left, cy, t, selected) {
+  const w = measure(text, 11, '600') + 24;
+  if (selected) fillRR(left, cy - 14, w, 28, 14, t.accent);
+  // Text at 24%, not the card's stroke: a 1px Stroke edge is under 1.6:1 on
+  // both themes, so the pill was a shape you had to be told was there.
+  else strokeRR(left, cy - 14, w, 28, 14, rgba(t.text, .24), 1);
+  centerLabel(text, left + w / 2, cy + .5, 11,
+    selected ? (t.light ? '#FFFDF8' : '#17130F') : rgba(t.text, .86), { weight: '600' });
+  return w;
+}
+function cardChip(text, cx, cy, t, selected) {
+  return cardChipAt(text, cx - (measure(text, 11, '600') + 24) / 2, cy, t, selected);
+}
+function cardChipRight(text, right, cy, t, selected) {
+  return cardChipAt(text, right - (measure(text, 11, '600') + 24), cy, t, selected);
+}
+
+function drawNotesCard(x, y, w, h, t, glass) {
   cardBase(x, y, w, h, t, glass);
-  label('FOCUS', x + 22, y + 18, 8.5, t.muted, { mono: true, letter: .5, maxW: 230 });
-  cardIcons(x, y, w, t, glass ? .9 : .42);
+  cardHeader(x, y, w, t, 'NOTES', '148 CHARS');
+  const lines = ['Call the plumber back', 'Move standup to 10:30', 'Order more coffee beans', 'Ring the landlord'];
+  const shown = 3;
+  for (let i = 0; i < shown; i++) {
+    const last = i === shown - 1 && lines.length > shown;
+    label(lines[i], x + 16, y + 41.4 + i * 16, 11.5, last ? rgba(t.text, .62) : t.text, { maxW: w - 32 });
+  }
+  label('+1 more', x + w - 16, y + 95, 9, rgba(t.muted, .9), { mono: true, align: 'right' });
+}
 
-  const cx = x + 72, cy = y + 96, r = 38;
-  ctx.strokeStyle = rgba(t.text, .12); ctx.lineWidth = 6;
-  ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.stroke();
-  ctx.strokeStyle = rgba(t.accent, .95); ctx.lineWidth = 6; ctx.lineCap = 'round';
-  ctx.beginPath(); ctx.arc(cx, cy, r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 1.86); ctx.stroke();
-  centerLabel('25:00', cx, cy + 1, 18, t.text, { weight: '600', letter: -.4 });
+function drawLauncherCard(x, y, w, h, t, glass) {
+  cardBase(x, y, w, h, t, glass);
+  cardHeader(x, y, w, t, 'APP LAUNCHER', '8 APPS');
+  const apps = ['Chrome', 'Spotify', 'VS Code', 'Terminal', 'Figma', 'Notion', 'Slack', 'Photos'];
+  const cols = 4, tileW = (w - 28) / cols;
+  apps.forEach((name, i) => {
+    const cx = x + 14 + (i % cols) * tileW + tileW / 2;
+    const cy = y + 38 + Math.floor(i / cols) * 58 + 24;
+    ctx.beginPath(); ctx.arc(cx, cy - 12, 14, 0, Math.PI * 2);
+    ctx.fillStyle = rgba(t.accent, .22); ctx.fill();
+    centerLabel(name[0], cx, cy - 12, 12.5, t.text, { weight: '600' });
+    centerLabel(name, cx, cy + 15, 9.5, rgba(t.muted, 1));
+  });
+}
 
-  const tx = x + 128;
-  label('Work session', tx, y + 70, 12.5, t.text, { weight: '600' });
-  label('25 min · then 5 min break', tx, y + 88, 10.5, t.muted);
+/* Focus at rest: a tracked kicker, then the preset grid the app lays out at
+   56 / 91 / 126. The selected preset is the only accent chip. */
+function drawFocusIdleCard(x, y, w, h, t, glass) {
+  cardBase(x, y, w, h, t, glass);
+  cardHeader(x, y, w, t, 'FOCUS TIMER', '25 / 5');
+  label('CHOOSE A SESSION', x + 16, y + 34.1, 9, rgba(t.accent, .9), { mono: true, letter: .5 });
+  const rows = [['15 / 5', '25 / 5'], ['50 / 10', '90 / 20'], ['custom…', 'auto-break']];
+  const ys = [56, 91, 126];
+  rows.forEach((pair, r) => {
+    const widths = pair.map(c => measure(c, 11, '600') + 24);
+    const total = widths[0] + widths[1] + 8;
+    let cx = x + (w - total) / 2;
+    pair.forEach((c, i) => {
+      cardChip(c, cx + widths[i] / 2, y + ys[r], t, c === '25 / 5');
+      cx += widths[i] + 8;
+    });
+  });
+}
 
-  fillRR(tx, y + 106, 66, 28, 8, t.accent);
-  centerLabel('Start', tx + 33, y + 120.5, 11, t.light ? '#F7F3EA' : '#17130F', { weight: '600' });
-  fillRR(tx + 74, y + 106, 66, 28, 8, t.cardHover);
-  centerLabel('Reset', tx + 107, y + 120.5, 11, t.text, { weight: '600' });
+function drawFocusCard(x, y, w, h, t, glass) {
+  // Active session: the countdown starts below the header band, the phase sits
+  // opposite it on the same baseline, and the track only exists while running.
+  cardBase(x, y, w, h, t, glass);
+  cardHeader(x, y, w, t, 'FOCUS TIMER', 'SESSION 3');
+  label('24:59', x + 16, y + 45, 20, t.text, { mono: true });
+  label('FOCUS', x + w - 16, y + 45, 9, t.accent, { mono: true, align: 'right', letter: .5 });
+  levelBar(x + 16, y + 58, w - 32, 4, .55, t.hairline, 1, t.accent, .9);
+  const chips = ['pause', 'skip', 'stop', 'auto-break'];
+  const widths = chips.map(c => measure(c, 11, '600') + 24);
+  const total = widths.reduce((a, b) => a + b, 0) + 6 * (chips.length - 1);
+  let cx = x + (w - total) / 2;
+  chips.forEach((c, i) => {
+    cardChip(c, cx + widths[i] / 2, y + 94, t, i === 3);
+    cx += widths[i] + 6;
+  });
+  cardChip('quiet', x + w / 2, y + 126, t, false);
+}
+
+function drawClipboardCard(x, y, w, h, t, glass) {
+  cardBase(x, y, w, h, t, glass);
+  cardHeader(x, y, w, t, 'CLIPBOARD', '3 ITEMS');
+  cardChipRight('Clear', x + w - 14, y + 48, t, false);
+  const rows = [
+    ['text', 'Meet at 18:30 by the north entrance'],
+    ['file', 'Q4 planning notes.pdf'],
+    ['image', 'Screenshot 2026-12-03 at 09.12'],
+  ];
+  rows.forEach(([kind, text], i) => {
+    const rowY = y + 64 + i * 36, chipX = x + 10, chipY = rowY + 4;
+    if (kind === 'image') {
+      const g = ctx.createLinearGradient(chipX, chipY, chipX + 24, chipY + 24);
+      g.addColorStop(0, '#7A644C'); g.addColorStop(1, '#2A211A');
+      fillRR(chipX, chipY, 24, 24, 7, g);
+    } else {
+      fillRR(chipX, chipY, 24, 24, 7, t.cardHover);
+      centerLabel(kind === 'text' ? 'T' : 'F', chipX + 12, chipY + 12, 11, t.muted, { weight: '600' });
+    }
+    label(text, chipX + 34, rowY + 19.4, 11, rgba(t.text, .94), { maxW: w - 34 - 50 });
+    // Copy and delete stay quiet at rest; they are the only row actions.
+    ctx.strokeStyle = rgba(t.text, .5); ctx.lineWidth = 1.1;
+    ctx.strokeRect(x + w - 41, rowY + 11, 6, 7);
+    ctx.strokeRect(x + w - 38, rowY + 14, 6, 7);
+    ctx.beginPath();
+    ctx.moveTo(x + w - 16, rowY + 12); ctx.lineTo(x + w - 9, rowY + 19);
+    ctx.moveTo(x + w - 9, rowY + 12); ctx.lineTo(x + w - 16, rowY + 19);
+    ctx.stroke();
+    if (i < rows.length - 1) fillRR(x + 16, rowY + 34, w - 32, 1, .5, rgba(t.hairline, .7));
+  });
+}
+
+function drawCalendarCard(x, y, w, h, t, glass) {
+  cardBase(x, y, w, h, t, glass);
+  cardHeader(x, y, w, t, 'CALENDAR', '');
+  fillRR(x + 16, y + 32, 2.5, 42, 1.25, rgba(t.accent, .8));
+  label('IN 25 MIN', x + 28, y + 38.7, 9, t.accent, { mono: true, letter: .5 });
+  label('Design review — payment flow', x + 28, y + 53.2, 12.5, t.text, { weight: '600', maxW: w - 46 });
+  label('14:30–15:15  ·  Studio 2', x + 28, y + 71.9, 10, t.muted, { maxW: w - 46 });
+}
+
+function drawActionsCard(x, y, w, h, t, glass) {
+  cardBase(x, y, w, h, t, glass);
+  cardHeader(x, y, w, t, 'QUICK ACTIONS', '');
+  const actions = ['Settings', 'Start focus', 'Toggle quiet', 'Notifications', 'Hide pill'];
+  const cols = Math.max(1, Math.min(3, Math.floor((w - 20) / 108)));
+  const bw = (w - 20 - (cols - 1) * 6) / cols;
+  actions.forEach((a, i) => {
+    const bx = x + 10 + (i % cols) * (bw + 6), by = y + 34 + Math.floor(i / cols) * 38;
+    strokeRR(bx, by, bw, 34, 9, rgba(t.text, .24), 1);
+    centerLabel(a, bx + bw / 2, by + 17, 10.5, rgba(t.text, .88), { weight: '600' });
+  });
+}
+
+function drawInboxCard(x, y, w, h, t, glass) {
+  cardBase(x, y, w, h, t, glass);
+  cardHeader(x, y, w, t, 'INBOX', '');
+  label('2 NEW', x + 16, y + 42.7, 9, t.accent, { mono: true, letter: .5 });
+  cardChipRight('Clear', x + w - 16, y + 48, t, false);
+  const items = [
+    ['Deploy finished', 'main → production · 09:38', false],
+    ['Calendar', 'Design review in 25 minutes', true],
+  ];
+  items.forEach(([title, body, read], i) => {
+    const rowY = y + 68 + i * 42;
+    ctx.beginPath(); ctx.arc(x + 17, rowY + 11, 2.6, 0, Math.PI * 2);
+    ctx.fillStyle = read ? rgba(t.hairline, 1) : t.accent; ctx.fill();
+    label(title, x + 28, rowY + 11.4, 11.5, read ? t.muted : t.text, { weight: '600', maxW: w - 60 });
+    label(body, x + 28, rowY + 27.4, 9.5, rgba(t.muted, read ? .8 : 1), { maxW: w - 60 });
+    if (i < items.length - 1) fillRR(x + 16, rowY + 38, w - 32, 1, .5, rgba(t.hairline, .7));
+  });
+}
+
+const CARD_DRAW = {
+  notes: drawNotesCard, launcher: drawLauncherCard, focus: drawFocusCard,
+  focusIdle: drawFocusIdleCard, clipboard: drawClipboardCard,
+  calendar: drawCalendarCard, actions: drawActionsCard, inbox: drawInboxCard,
+};
+
+/* A panel with any set of cards, at the real 398px width and the real
+   content-driven height, so the seven bodies get the same grid as the panel. */
+function cardPanel(t, x, y, cards) {
+  const w = 398, pad = 14;
+  const h = 66 + cards.reduce((sum, c) => sum + c.h + 12, 0);
+  classicBody(x, y, w, h, 32, t);
+  panelHeader(x, y, w, t);
+  let cy = y + 66;
+  cards.forEach((c) => {
+    (c.draw || CARD_DRAW[c.id])(x + pad, cy, w - pad * 2, c.h, t, false);
+    cy += c.h + 12;
+  });
+  return { x, y, w, h };
+}
+
+function specimen(t, dark) {
+  wallpaper(dark ? 'wall-dark' : 'wall-light', dark);
+  // Two panels because seven cards do not fit one 680px canvas; together they
+  // are every body the four-card panel leaves out.
+  cardPanel(t, 122, 12, [
+    { id: 'notes', h: 104 }, { id: 'launcher', h: 156 }, { id: 'focus', h: 172 },
+  ]);
+  cardPanel(t, 560, 12, [
+    { id: 'clipboard', h: 176 }, { id: 'calendar', h: 82 },
+    { id: 'actions', h: 114 }, { id: 'inbox', h: 156 },
+  ]);
+  label('The other seven cards · resting state', 40, H - 16, 9, t.muted,
+    { mono: true, alpha: .4 });
+}
+
+function sceneCards() { specimen(DARK, true); }
+function sceneCardsLight() { specimen(LIGHT, false); }
+
+function sceneManage() {
+  wallpaper('wall-dark', true);
+  // The two states the four-card panel cannot show: the focus card at rest and
+  // a card with its management cluster revealed in the header's right slot.
+  const x = (W - 398) / 2;
+  cardPanel(DARK, x, 12, [
+    { id: 'focusIdle', h: 172 },
+    { id: 'mediaHover', h: 112, draw: (cx, cy, cw, ch, t, g) => drawMediaCard(cx, cy, cw, ch, t, g, true) },
+    { id: 'clipboard', h: 176 },
+  ]);
+  label('Focus at rest · a card with its controls revealed', x + 14, H - 16, 9, DARK.muted,
+    { mono: true, alpha: .4 });
 }
 
 function panelHeader(x, y, w, t) {
@@ -492,7 +771,10 @@ function panelHeader(x, y, w, t) {
 
 function drawPanel(t, opt = {}) {
   const glass = !!opt.glass, gradient = opt.gradient || null;
-  const w = 398, h = 506;
+  // The mock draws 524 for four cards: 66 header + the cards + 12px between
+  // them + 12px bottom. The app's ExpandedHeight computes 532 — it reserves a
+  // 12px lead-in above the first card that PanelCards draws at +66.
+  const w = 398, h = 524;
   const x = (W - w) / 2, y = opt.y ?? 12, r = 32;
 
   if (glass) glassBody(x, y, w, h, r, gradient);
@@ -501,9 +783,12 @@ function drawPanel(t, opt = {}) {
   panelHeader(x, y, w, t);
   const left = x + 14, cw = w - 28;
   let cy = y + 66;
+  // The four cards share the panel's grid: 14px gutters, 12px between cards,
+  // each card's own height from WidgetCardHeight.
+  drawClockCard(left, cy, cw, 88, t, glass); cy += 88 + 12;
+  drawSystemCard(left, cy, cw, 86, t, glass); cy += 86 + 12;
   drawMediaCard(left, cy, cw, 112, t, glass); cy += 112 + 12;
-  drawWeatherCard(left, cy, cw, 124, t, glass); cy += 124 + 12;
-  drawFocusCard(left, cy, cw, 172, t, glass);
+  drawWeatherCard(left, cy, cw, 124, t, glass);
   return { x, y, w, h };
 }
 
@@ -718,11 +1003,11 @@ function sceneSettings() {
   });
 
   const badgeY = y + h - 50;
-  // The sheet includes two fixes that are not in the v5.2.2 release, so the
-  // badge says preview rather than implying the shipped build looks like this.
+  // The badge names the release this sheet documents; "preview" stays because
+  // the whole scene is a simulation, not a Windows capture.
   fillRR(railX + 6, badgeY, 124, 26, 13, t.card);
   strokeRR(railX + 6, badgeY, 124, 26, 13, t.stroke);
-  label('v5.2.2 · preview', railX + 16, badgeY + 17, 10, t.muted, { mono: true });
+  label('v5.3.0 · preview', railX + 16, badgeY + 17, 10, t.muted, { mono: true });
 
   // divider
   ctx.fillStyle = t.stroke; ctx.fillRect(x + railW, y, 1, h);
@@ -817,6 +1102,9 @@ const draws = {
   light: sceneLight,
   glass: sceneGlass,
   states: sceneStates,
+  cards: sceneCards,
+  cardsLight: sceneCardsLight,
+  manage: sceneManage,
   skins: sceneSkins,
   settings: sceneSettings,
 };

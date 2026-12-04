@@ -243,6 +243,24 @@ public sealed class IslandShell
     private int _arrowFlashDir;
     private DateTime _arrowFlashAt;
 
+    // Per-card hover chrome. Each card's management controls live in the same
+    // slot as its quiet status line, and only one card can be under the pointer,
+    // so this is a single lit id plus a fade rather than a per-card map. A panel
+    // of eleven cards would otherwise carry forty-four permanent grey glyphs,
+    // all of them sitting where the eye goes first.
+    private string? _cardChromeHover;
+    private string? _cardChromeLit;
+    private double _cardChromeAlpha;
+
+    /// <summary>How long a reorder arrow keeps its accent flash.</summary>
+    private static readonly TimeSpan ArrowFlashLifetime = TimeSpan.FromSeconds(0.4);
+
+    /// <summary>Exponential rates for the card-controls fade — roughly 130ms in
+    /// and 105ms out. Leaving is quicker: a lingering ghost is worse than a
+    /// brisk exit.</summary>
+    private const double CardChromeInRate = 26;
+    private const double CardChromeOutRate = 32;
+
     /// <summary>Drag-position offset (DIPs) from the monitor's top-center,
     /// applied to the collapsed pill and panel. Persisted by the host.</summary>
     public double OffsetX { get; private set; }
@@ -442,7 +460,11 @@ public sealed class IslandShell
         // Only while collapsed: an expanded panel isn't drawing the chip.
         (_mediaMarquee && _blend < 0.5) ||
         _cardAnim.Count > 0 ||
-        _arrowFlashId is not null;
+        // Bounded by the flash's own lifetime: a stale id here pinned the
+        // overlay at 60fps for the rest of the session.
+        (_arrowFlashId is not null && DateTime.UtcNow - _arrowFlashAt < ArrowFlashLifetime) ||
+        // The card controls fade in under the pointer; that fade needs frames.
+        (_cardChromeLit is not null && _cardChromeAlpha is > 0.001 and < 0.999);
     public bool ToastsActive => _toasts.Count > 0;
 
     /// <summary>True when something on screen changes every second with no
@@ -527,6 +549,50 @@ public sealed class IslandShell
             // without this it would stay on screen until something else drew.
             _ledHovered = false;
             MarkDataDirty();
+        }
+
+        UpdateCardChrome(xDip, yDip);
+    }
+
+    /// <summary>Notice which widget card the pointer is on. The card repaints
+    /// from its new state on the next frame (the fade is driven by Tick), and
+    /// entering a card resets the fade so the cluster grows out of that card
+    /// instead of sliding over from the last one.</summary>
+    private void UpdateCardChrome(double x, double y)
+    {
+        var hovered = WidgetCardAt(x, y);
+        if (string.Equals(hovered, _cardChromeHover, StringComparison.Ordinal)) return;
+        _cardChromeHover = hovered;
+        if (hovered is not null)
+        {
+            _cardChromeLit = hovered;
+            _cardChromeAlpha = 0;
+        }
+        MarkDataDirty();
+    }
+
+    /// <summary>Ease the lit card's controls in or out. Leaving keeps the lit id
+    /// until the fade finishes, so the cluster dissolves instead of blinking
+    /// off the moment the pointer crosses the card's edge.</summary>
+    private void TickCardChrome(double deltaTime)
+    {
+        // Retire the reorder flash here so nothing downstream keeps reading a
+        // flash that is no longer on screen.
+        if (_arrowFlashId is not null && DateTime.UtcNow - _arrowFlashAt >= ArrowFlashLifetime)
+        {
+            _arrowFlashId = null;
+        }
+        if (_cardChromeLit is null) return;
+        var target = string.Equals(_cardChromeHover, _cardChromeLit, StringComparison.Ordinal) ? 1.0 : 0.0;
+        // Leaving is quicker than arriving: the panel is answering the pointer
+        // moving on, and a lingering ghost is worse than a brisk exit.
+        var rate = target > _cardChromeAlpha ? CardChromeInRate : CardChromeOutRate;
+        _cardChromeAlpha += (target - _cardChromeAlpha) * Math.Min(1, deltaTime * rate);
+        if (Math.Abs(target - _cardChromeAlpha) < 0.01) _cardChromeAlpha = target;
+        if (_cardChromeAlpha <= 0.001 && target == 0)
+        {
+            _cardChromeAlpha = 0;
+            _cardChromeLit = null;
         }
     }
 
@@ -791,6 +857,7 @@ public sealed class IslandShell
         if (_blend < 0.002) _blend = 0;
         if (_blend > 0.998) _blend = 1;
 
+        TickCardChrome(deltaTime);
         UpdateGeometry(deltaTime);
     }
 
@@ -1215,6 +1282,13 @@ public sealed class IslandShell
             {
                 return true;
             }
+        }
+        // The add-widget menu floats below the island when there are few cards,
+        // so its lower rows sit outside the panel rect. Without this the window
+        // reports them as click-through and half the menu is dead.
+        if (_addMenuOpen && AddMenuRect().Contains(new SKPoint((float)xDip, (float)yDip)))
+        {
+            return true;
         }
         return false;
     }
@@ -1896,8 +1970,6 @@ public sealed class IslandShell
         DrawIconButton(canvas, right - 52, headerCy, "\uE713", OpenSettingsRequested);
         DrawIconButton(canvas, right - 80, headerCy, "\uE710", () => _addMenuOpen = !_addMenuOpen);
 
-        var yCursor = y + 48f;
-
         // Widget cards in persisted order. The add menu floats above them.
         foreach (var (id, cardLeft, top, cardWidth, _) in PanelCards())
         {
@@ -1905,10 +1977,16 @@ public sealed class IslandShell
             if (cardH <= 0) continue;
             var ftop = CardTop(id, top);
             var scale = settings.Widgets.SizeFor(id);
+            // Notes and the calendar open an editor from anywhere on the card
+            // body, so their whole body answers the pointer; the rest only
+            // answer on their own controls.
             DrawCard(canvas, cardLeft, ftop, cardWidth, (float)cardH,
-                scale.BorderRadius(13f), scale.BorderWidth(1f));
-            DrawCardHeader(canvas, cardLeft, ftop, cardWidth, id);
+                scale.BorderRadius(13f), scale.BorderWidth(1f),
+                liftOnHover: id is "notes" or "calendar");
+            // Body first, header last: Click walks the buttons in reverse, so a
+            // lit ✕ must beat the body target that extends underneath it.
             DrawWidgetBody(canvas, cardLeft, ftop, cardWidth, id, settings);
+            DrawCardHeader(canvas, cardLeft, ftop, cardWidth, id, settings);
         }
 
     }
@@ -2138,30 +2216,98 @@ public sealed class IslandShell
         }
     }
 
-    private void DrawCardHeader(SKCanvas canvas, float left, float top, float width, string id)
+    /// <summary>One card's header. The left is its kicker; the right is a single
+    /// slot that carries the card's quiet status while the pointer is elsewhere
+    /// and the management controls once it arrives. Sharing one slot is what
+    /// lets eleven cards sit in a panel without a permanent band of grey glyphs
+    /// over every one of them — and it means the controls never move, so the
+    /// place you learn is the place they appear.
+    /// </summary>
+    private void DrawCardHeader(SKCanvas canvas, float left, float top, float width, string id,
+        WinotchSettings settings)
     {
         var right = left + width;
-        var enabled = CurrentSettings.Widgets.Enabled;
+        var enabled = settings.Widgets.Enabled;
         var index = enabled.IndexOf(id);
         var cy = top + 18;
+        var lit = string.Equals(_cardChromeLit, id, StringComparison.Ordinal);
 
         var headerColor = GlossySkin
             ? _resolvedTheme.IsLight ? Col.Rgba(0x39, 0x48, 0x5C) : Col.Rgba(0xDC, 0xE6, 0xF4)
             : ShellUi.Muted;
-        // Stop the label before the four 28px controls that start at right-104:
-        // a long widget name ellipsizes instead of running under the icons.
-        var headerLabel = ShellUi.Ellipsize(WidgetSettings.Labels[id].ToUpperInvariant(),
-            Math.Max(40, width - 138), 8.5f, TextKit.Monospace);
-        TextKit.Draw(canvas, headerLabel, left + 22, top + 10, 8.5f,
-            ShellUi.Fade(headerColor, 1), TextKit.Monospace);
 
-        // ✕ remove
-        // Keep the close glyph clear of the card's rounded edge: at 10px in,
-        // its box nearly touched the border and read as escaping the card.
-        DrawCardIconButton(canvas, right - 20, cy, "\uE711", () => RemoveWidget(id));
+        // Kicker: small caps on the card's grid. Half a pixel of tracking is what
+        // keeps 8.5px mono from reading as a smudge, and the width reserved on
+        // the right stops a long name running into the status slot.
+        var headerLabel = ShellUi.Ellipsize(WidgetSettings.CardTitle(id).ToUpperInvariant(),
+            Math.Max(40, width - 142), 8.5f, TextKit.Monospace);
+        TextKit.Draw(canvas, headerLabel, left + 16, top + 10, 8.5f,
+            headerColor, TextKit.Monospace, tracking: 0.55f);
+
+        if (lit)
+        {
+            var alpha = _cardChromeAlpha;
+            if (alpha <= 0.01) return;
+            // Grows out of the cluster's own corner rather than its centre: the
+            // controls belong to this card and appear where they will stay.
+            var anchorX = right - 20;
+            var appear = 0.94f + 0.06f * (float)alpha;
+            canvas.Save();
+            canvas.Translate(anchorX, cy);
+            canvas.Scale(appear);
+            canvas.Translate(-anchorX, -cy);
+            // Run the cluster through the same control-frame bookkeeping as the
+            // bodies: its buttons are drawn under a scale, so their hit rects
+            // must be mapped out of that frame as the cluster grows in.
+            InControlFrame(canvas,
+                () => DrawCardControls(canvas, id, enabled, index, right, cy, alpha));
+            canvas.Restore();
+            DrawArrowFlash(canvas, id, right, cy, alpha, index, enabled.Count);
+            return;
+        }
+
+        // The status has the 104px between the label's reserve and the card's
+        // right margin. No card can push it under the kicker.
+        var meta = ShellUi.Ellipsize(CardMeta(id, settings), 104f, 8.5f, TextKit.Monospace);
+        if (meta.Length > 0)
+        {
+            var metaWidth = TextKit.MeasureTracked(meta, 8.5f, TextKit.Monospace, 0.35f);
+            // Full strength: at 8.5px a translucent grey falls under 4.5:1 on the
+            // light card. The status reads as quiet because of its size and its place,
+            // not because it has been faded below legibility.
+            TextKit.Draw(canvas, meta, right - 16 - metaWidth, top + 10, 8.5f,
+                headerColor, TextKit.Monospace, tracking: 0.35f);
+        }
+        DrawArrowFlash(canvas, id, right, cy, 0.95, index, enabled.Count);
+    }
+
+    /// <summary>The quiet status a card shows at rest — the one number or name
+    /// worth reading without opening anything.</summary>
+    private string CardMeta(string id, WinotchSettings settings) => id switch
+    {
+        "notes" => settings.Widgets.Notes.Length == 0 ? "" : $"{settings.Widgets.Notes.Length} CHARS",
+        "weather" => (Weather?.City ?? settings.Widgets.Weather.City ?? "").ToUpperInvariant(),
+        "launcher" => settings.Widgets.LauncherApps.Count == 0 ? "" : $"{settings.Widgets.LauncherApps.Count} APPS",
+        "focus" => Focus.IsActive
+            ? Focus.CompletedFocusCycles > 0
+                ? $"SESSION {Focus.CompletedFocusCycles + 1}"
+                : Focus.PhaseLabel.ToUpperInvariant()
+            : $"{settings.Widgets.FocusMinutes} / {settings.Widgets.BreakMinutes}",
+        "clipboard" => ClipboardItems.Count == 0 ? "" : $"{ClipboardItems.Count} ITEMS",
+        _ => "",
+    };
+
+    /// <summary>The management cluster: remove, configure, and the two moves.
+    /// Only live controls are painted — an arrow with nowhere to go is left out
+    /// rather than greyed, because a disabled control still reads as a target.
+    /// The rows keep their slots either way, so the cluster does not shuffle as
+    /// a card moves through the stack.</summary>
+    private void DrawCardControls(SKCanvas canvas, string id, IReadOnlyList<string> enabled,
+        int index, float right, float cy, double alpha)
+    {
+        DrawCardIconButton(canvas, right - 20, cy, "\uE711", () => RemoveWidget(id), alpha);
         var cx = right - 20;
 
-        // ⚙ edit (configurable cards only)
         Action? edit = id switch
         {
             "notes" => () => NotesEditRequested?.Invoke(),
@@ -2175,60 +2321,71 @@ public sealed class IslandShell
         };
         if (edit is not null)
         {
-            DrawCardIconButton(canvas, cx - 28, cy, "\uE713", edit);
+            DrawCardIconButton(canvas, cx - 28, cy, "\uE713", edit, alpha);
         }
 
-        // ↓ move down
         var downX = cx - (edit is not null ? 56 : 28);
         if (index >= 0 && index < enabled.Count - 1)
         {
-            DrawCardIconButton(canvas, downX, cy, "\uE70D", () => MoveWidget(id, 1));
-        }
-        else
-        {
-            ShellUi.DrawGlyph(canvas, "\uE70D", downX, cy, 12.5f,
-                ShellUi.Fade(GlossySkin && _resolvedTheme.IsLight ? Col.Rgba(0x4F, 0x5D, 0x70) : ShellUi.Text, 0.42));
+            DrawCardIconButton(canvas, downX, cy, "\uE70D", () => MoveWidget(id, 1), alpha);
         }
 
-        // ↑ move up
         var upX = downX - 28;
         if (index > 0)
         {
-            DrawCardIconButton(canvas, upX, cy, "\uE70E", () => MoveWidget(id, -1));
-        }
-        else
-        {
-            ShellUi.DrawGlyph(canvas, "\uE70E", upX, cy, 12.5f,
-                ShellUi.Fade(GlossySkin && _resolvedTheme.IsLight ? Col.Rgba(0x4F, 0x5D, 0x70) : ShellUi.Text, 0.42));
-        }
-
-        // Brief accent flash on the arrow that was just clicked.
-        if (_arrowFlashId == id && DateTime.UtcNow - _arrowFlashAt < TimeSpan.FromSeconds(0.4))
-        {
-            var flashX = _arrowFlashDir > 0 ? downX : upX;
-            ShellUi.FillCircle(canvas, flashX, cy, 15, ShellUi.Accent);
-            ShellUi.DrawGlyph(canvas, _arrowFlashDir > 0 ? "\uE70D" : "\uE70E",
-                flashX, cy, 12.5f, ShellUi.OnAccent);
+            DrawCardIconButton(canvas, upX, cy, "\uE70E", () => MoveWidget(id, -1), alpha);
         }
     }
+
+    /// <summary>The confirmation flash for a move, drawn from the card's own
+    /// state rather than the hover cluster. After a reorder the pointer usually
+    /// lands on the neighbour that took the clicked card's slot, so the card
+    /// that moved is no longer the lit one; the four cluster slots are fixed,
+    /// so the flash can find its arrow without the buttons being painted.</summary>
+    private void DrawArrowFlash(SKCanvas canvas, string id, float right, float cy, double alpha,
+        int index, int count)
+    {
+        if (_arrowFlashId != id || DateTime.UtcNow - _arrowFlashAt >= ArrowFlashLifetime) return;
+        // Only flash an arrow the cluster still offers in the new slot: a card
+        // that moved to the top has no ↑, and a flash there would promise a
+        // control that was deliberately left out.
+        if (_arrowFlashDir > 0 ? index >= count - 1 : index <= 0) return;
+        var flashX = _arrowFlashDir > 0 ? right - 76 : right - 104;
+        ShellUi.FillCircle(canvas, flashX, cy, 15, ShellUi.Fade(ShellUi.Accent, alpha));
+        ShellUi.DrawGlyph(canvas, _arrowFlashDir > 0 ? "\uE70D" : "\uE70E",
+            flashX, cy, 12.5f, ShellUi.Fade(ShellUi.OnAccent, alpha));
+    }
+
+    private const float AddMenuWidth = 172f;
+    private const float AddMenuCaptionHeight = 26f;
+    private const float AddMenuRowHeight = 30f;
+    private const float AddMenuFooter = 8f;
 
     /// <summary>The floating add-widget menu's bounds, right-aligned to the
     /// expanded panel. Both the hover keep-alive and the drawing read it, so the
     /// clickable rows and the region that keeps them open cannot disagree.</summary>
     private SKRect AddMenuRect()
     {
-        var rows = AvailableWidgets().Count;
-        var height = Math.Max(rows * 30f + 8, 34);
-        const float width = 172f;
+        var rows = Math.Max(AvailableWidgets().Count, 1);
+        // A caption line, then the rows. The menu is where cards are added, so
+        // it is also where a reader can find out how the cards are managed —
+        // otherwise the ✕ and ⚙ only exist for whoever happens to hover.
+        var height = AddMenuCaptionHeight + rows * AddMenuRowHeight + AddMenuFooter;
         var right = (float)(_x + _w - 14);
-        var top = (float)(_y + 62);
-        return new SKRect(right - width, top, right, top + height);
+        var left = Math.Max(8, right - AddMenuWidth);
+        // A bottom-docked panel grows upward from the work-area edge, so the
+        // menu mirrors above it. Every dock mode is then clamped to the screen:
+        // the last rows can never land under the taskbar or off the monitor.
+        var limit = BottomEdge ? DockBottom : CanvasHeight;
+        var top = BottomEdge ? (float)_y - height - 6 : (float)_y + 62;
+        top = Math.Clamp(top, 8, Math.Max(8, (float)limit - height - 8));
+        return new SKRect(left, top, left + AddMenuWidth, top + height);
     }
 
     private void DrawAddMenu(SKCanvas canvas)
     {
         var available = AvailableWidgets();
-        var rowH = 30f;
+        var rowH = AddMenuRowHeight;
         var menu = AddMenuRect();
         var x = menu.Left;
         var top = menu.Top;
@@ -2238,17 +2395,21 @@ public sealed class IslandShell
         Material.DrawFloatingSurface(canvas, new SKRect(x, top, x + width, top + height),
             Material.MenuRadius);
 
+        TextKit.Draw(canvas, "HOVER A CARD TO MANAGE", x + 14, top + 9, 8.5f,
+            ShellUi.Muted, TextKit.Monospace, tracking: 0.4f);
+
         if (available.Count == 0)
         {
-            TextKit.Draw(canvas, "All widgets added", x + 14, top + 12, 11, ShellUi.Fade(ShellUi.Muted, 1));
+            TextKit.Draw(canvas, "All widgets added", x + 14, top + 26, 11, ShellUi.Fade(ShellUi.Muted, 1));
             return;
         }
 
-        var rowY = top + 4f;
+        var rowY = top + AddMenuCaptionHeight;
         foreach (var id in available)
         {
             var rowRect = new SKRect(x, rowY, x + width, rowY + rowH);
             var hovering = _cursorX >= x && _cursorX <= x + width && _cursorY >= rowY && _cursorY <= rowY + rowH;
+            if (hovering) AnyHoverButton = true;
             var pressed = IsPressed(rowRect);
             if (hovering || pressed)
             {
@@ -2278,7 +2439,11 @@ public sealed class IslandShell
     private void DrawCalendarWidget(SKCanvas canvas, float left, float top, float width, WinotchSettings settings)
     {
         var meeting = CalendarService.From(settings.Widgets.Calendar, DateTimeOffset.Now);
-        var x = left + 14;
+        // The target shares the body's local space, so it starts on the status
+        // line at every size; the header registers after the body and wins the
+        // sliver where the two overlap.
+        var bodyTop = top + 30f;
+        var x = left + 28;
         if (meeting is null)
         {
             var source = settings.Widgets.Calendar.UseWindowsCalendars
@@ -2286,8 +2451,8 @@ public sealed class IslandShell
                 : string.IsNullOrWhiteSpace(settings.Widgets.Calendar.FilePath)
                     ? "Import a local .ics calendar to see meetings."
                     : "No upcoming meetings found.";
-            TextKit.Draw(canvas, source, x, top + 48, 11f, ShellUi.Fade(ShellUi.Muted, 0.95f));
-            RegisterButton(new SKRect(left + 8, top + 30, left + width - 8, top + 78), CalendarEditRequested);
+            TextKit.Draw(canvas, source, left + 16, top + 44, 11f, ShellUi.Fade(ShellUi.Muted, 0.95f));
+            RegisterButton(new SKRect(left + 8, bodyTop, left + width - 8, top + 76), CalendarEditRequested);
             return;
         }
 
@@ -2298,15 +2463,22 @@ public sealed class IslandShell
             : startsIn < TimeSpan.FromMinutes(1) ? "STARTING NOW"
             : startsIn < TimeSpan.FromHours(1) ? $"IN {(int)Math.Ceiling(startsIn.TotalMinutes)} MIN"
             : meeting.Start.ToLocalTime().ToString(settings.General.Use24HourClock ? "ddd H:mm" : "ddd h:mm tt");
-        TextKit.Draw(canvas, status, x, top + 38, 9.5f, ShellUi.Accent, TextKit.Monospace);
-        RegisterButton(new SKRect(left + 8, top + 27, left + width - 8, top + 43), CalendarSourceEditRequested);
-        TextKit.Draw(canvas, ShellUi.Ellipsize(meeting.Title, width - 32, 13f, TextKit.Semibold),
-            x, top + 58, 13f, ShellUi.Text, TextKit.Semibold);
+        // A rule down the left is the event's block on a day grid; it ties the
+        // three lines together and gives the card a spine to read against.
+        FillRound(canvas, left + 16, top + 32, 2.5f, 42, 1.25f, ShellUi.Fade(ShellUi.Accent, 0.8f));
+        TextKit.Draw(canvas, status.ToUpperInvariant(), x, top + 30, 9f, ShellUi.Accent,
+            TextKit.Monospace, tracking: 0.5f);
+        // The whole card under the header opens the source picker, matching the
+        // wash-and-lift the card shows on hover: a card that lights up as a
+        // target must be one wherever the pointer lands on it.
+        RegisterButton(new SKRect(left + 6, bodyTop, left + width - 6, top + 80), CalendarSourceEditRequested);
+        TextKit.Draw(canvas, ShellUi.Ellipsize(meeting.Title, width - 46, 12.5f, TextKit.Semibold),
+            x, top + 45, 12.5f, ShellUi.Text, TextKit.Semibold);
         var detail = meeting.Location is { Length: > 0 } location
             ? $"{meeting.Start.ToLocalTime():t}–{meeting.End.ToLocalTime():t}  ·  {location}"
             : $"{meeting.Start.ToLocalTime():t}–{meeting.End.ToLocalTime():t}";
-        TextKit.Draw(canvas, ShellUi.Ellipsize(detail, width - 32, 10.5f, TextKit.Regular),
-            x, top + 75, 10.5f, ShellUi.Fade(ShellUi.Muted, 1));
+        TextKit.Draw(canvas, ShellUi.Ellipsize(detail, width - 46, 10f, TextKit.Regular),
+            x, top + 63, 10f, ShellUi.Fade(ShellUi.Muted, 1));
     }
 
     private void DrawQuickActionsWidget(SKCanvas canvas, float left, float top, float width, WinotchSettings settings)
@@ -2328,19 +2500,44 @@ public sealed class IslandShell
             var col = i % cols;
             var row = i / cols;
             var x = left + 10 + col * (buttonWidth + 6);
-            var y = top + 30 + row * (rowHeight + 4);
+            var y = top + 34 + row * (rowHeight + 4);
             var rect = new SKRect(x, y, x + buttonWidth, y + rowHeight);
             var hovering = rect.Contains(new SKPoint((float)_cursorX, (float)_cursorY));
+            if (hovering) AnyHoverButton = true;
             var pressed = IsPressed(rect);
             var selected = id == "quiet" && _quickQuietMode;
-            FillRound(canvas, rect.Left, rect.Top, rect.Width, rect.Height, 9,
-                selected ? ShellUi.Accent : hovering ? ShellUi.Card : ShellUi.CardHover);
+            canvas.Save();
+            if (pressed)
+            {
+                canvas.Translate(rect.MidX, rect.MidY);
+                canvas.Scale(0.98f);
+                canvas.Translate(-rect.MidX, -rect.MidY);
+            }
+            // Outlined at rest, filled on hover, solid when on: one accent shape
+            // per card, and the rest is type on the paper.
+            if (selected)
+            {
+                FillRound(canvas, rect.Left, rect.Top, rect.Width, rect.Height, 9, ShellUi.Accent);
+            }
+            else
+            {
+                if (hovering) FillRound(canvas, rect.Left, rect.Top, rect.Width, rect.Height, 9, ShellUi.CardHover);
+                // The same outline as a chip: on the card's paper a 60%-Stroke
+                // edge is invisible, so the button read as text with air around
+                // it. Text at 24% is the faintest line that still closes a shape.
+                ShellUi.StrokeRound(canvas, rect.Left, rect.Top, rect.Width, rect.Height, 9, 1f,
+                    ShellUi.Fade(ShellUi.Text, hovering ? 0.34f : 0.24f));
+            }
             if (pressed)
             {
                 FillRound(canvas, rect.Left, rect.Top, rect.Width, rect.Height, 9, PressVeil);
             }
-            TextKit.DrawCentered(canvas, ShellUi.Ellipsize(id == "quiet" && _quickQuietMode ? "Quiet on" : label, buttonWidth - 10, 10.5f, TextKit.Semibold),
-                rect.MidX, rect.MidY, 10.5f, selected ? ShellUi.OnAccent : ShellUi.Text, TextKit.Semibold);
+            var buttonText = ShellUi.Ellipsize(id == "quiet" && _quickQuietMode ? "Quiet on" : label,
+                buttonWidth - 12, 10.5f, TextKit.Semibold);
+            TextKit.DrawCentered(canvas, buttonText, rect.MidX, rect.MidY, 10.5f,
+                selected ? ShellUi.OnAccent : hovering ? ShellUi.Text : ShellUi.Fade(ShellUi.Text, 0.88f),
+                TextKit.Semibold);
+            canvas.Restore();
             RegisterButton(rect, id == "quiet" ? ToggleQuickQuietMode : () => QuickActionRequested?.Invoke(id));
         }
     }
@@ -2348,66 +2545,126 @@ public sealed class IslandShell
     private void DrawInboxWidget(SKCanvas canvas, float left, float top, float width, WinotchSettings settings)
     {
         var unread = InboxItems.Count(item => !item.Read);
-        var count = unread == 1 ? "1 new" : $"{unread} new";
-        TextKit.Draw(canvas, count, left + 14, top + 36, 10f, ShellUi.Fade(ShellUi.Muted, 0.9f), TextKit.Monospace);
+        var count = unread == 1 ? "1 NEW" : $"{unread} NEW";
+        TextKit.Draw(canvas, count, left + 16, top + 34, 9f,
+            ShellUi.Fade(unread > 0 ? ShellUi.Accent : ShellUi.Muted, 0.95f),
+            TextKit.Monospace, tracking: 0.5f);
         if (InboxItems.Count == 0)
         {
-            TextKit.Draw(canvas, "Notification history is empty.", left + 14, top + 58, 11f, ShellUi.Fade(ShellUi.Muted, 0.95f));
-            TextKit.Draw(canvas, "Windows alerts: Settings → Widgets & features", left + 14, top + 75, 9.5f, ShellUi.Fade(ShellUi.Muted, 0.85f));
+            TextKit.Draw(canvas, "Notification history is empty.", left + 16, top + 48, 11f, ShellUi.Fade(ShellUi.Muted, 0.95f));
+            TextKit.Draw(canvas, "Windows alerts: Settings → Widgets & features", left + 16, top + 66, 9.5f,
+                ShellUi.Fade(ShellUi.Muted, 0.85f));
             return;
         }
 
-        RegisterButton(ChipRight(canvas, "Clear", left + width - 14, top + 47, false), ClearInboxRequested);
+        RegisterButton(ChipRight(canvas, "Clear", left + width - 16, top + 48, false), ClearInboxRequested);
         if (!settings.WindowsNotificationInboxEnabled && !InboxItems.Any(item => item.Id.StartsWith("windows:", StringComparison.Ordinal)))
         {
-            TextKit.Draw(canvas, "Windows alerts are off · Settings → Widgets", left + 14, top + 62, 9.5f, ShellUi.Fade(ShellUi.Muted, 0.85f));
+            TextKit.Draw(canvas, "Windows alerts are off · Settings → Widgets", left + 16, top + 60, 9.5f,
+                ShellUi.Fade(ShellUi.Muted, 0.85f));
         }
         var rows = Math.Min(4, InboxItems.Count);
         for (var i = 0; i < rows; i++)
         {
             var item = InboxItems[i];
             var rowY = top + 68 + i * 42;
-            var title = ShellUi.Ellipsize(item.Title, width - 54, 11.5f, TextKit.Semibold);
-            TextKit.Draw(canvas, title, left + 14, rowY + 3, 11.5f, item.Read ? ShellUi.Muted : ShellUi.Text, TextKit.Semibold);
+            var row = new SKRect(left + 8, rowY, left + width - 8, rowY + 36);
+            var hovering = row.Contains(new SKPoint((float)_cursorX, (float)_cursorY));
+            if (hovering)
+            {
+                AnyHoverButton = true;
+                FillRound(canvas, row.Left, row.Top, row.Width, row.Height, 8, ShellUi.Fade(ShellUi.CardHover, 0.6f));
+            }
+            // An unread row is marked by a dot, not only by its title being
+            // brighter: colour alone is not a reliable reading of "new".
+            ShellUi.FillCircle(canvas, left + 17, rowY + 11, 2.6f,
+                item.Read ? ShellUi.Fade(ShellUi.Hairline, 1) : ShellUi.Accent);
+            var title = ShellUi.Ellipsize(item.Title, width - 60, 11.5f, TextKit.Semibold);
+            TextKit.Draw(canvas, title, left + 28, rowY + 3, 11.5f,
+                item.Read ? ShellUi.Fade(ShellUi.Muted, 1) : ShellUi.Text, TextKit.Semibold);
             var body = string.IsNullOrWhiteSpace(item.Body) ? item.CreatedAt.ToLocalTime().ToString("t") : item.Body;
-            TextKit.Draw(canvas, ShellUi.Ellipsize(body, width - 54, 9.5f, TextKit.Regular), left + 14, rowY + 19, 9.5f, ShellUi.Fade(ShellUi.Muted, 1));
+            TextKit.Draw(canvas, ShellUi.Ellipsize(body, width - 60, 9.5f, TextKit.Regular), left + 28, rowY + 19, 9.5f,
+                ShellUi.Fade(ShellUi.Muted, item.Read ? 0.8 : 1));
+            if (i < rows - 1)
+            {
+                FillRound(canvas, left + 16, rowY + 38, width - 32, 1, 0.5f, ShellUi.Fade(ShellUi.Hairline, 0.7f));
+            }
             var id = item.Id;
-            RegisterButton(new SKRect(left + 8, rowY, left + width - 8, rowY + 36), () => MarkInboxReadRequested?.Invoke(id));
+            RegisterButton(row, () => MarkInboxReadRequested?.Invoke(id));
         }
     }
 
     private void DrawClockWidget(SKCanvas canvas, float left, float top, float width)
     {
-        var centerX = left + width / 2;
-        // Display type wants negative tracking: at 30px the font's natural
-        // advances read too loose, and the clock is the biggest type on the
-        // island. -0.02em, the value large text wants.
-        TextKit.DrawCentered(canvas, ClockText(CurrentSettings), centerX, top + 52, 30,
-            ShellUi.Text, TextKit.Semibold, tracking: -0.6f);
-        TextKit.DrawCentered(canvas, DateTime.Now.ToString("dddd, MMMM d"), centerX, top + 76, 12.5f, ShellUi.Fade(ShellUi.Muted, 1));
+        // The card's one gesture: the time as display type, hung from the card's
+        // own margin instead of centred, with the date set under it as a tracked
+        // kicker. -0.03em is what 34px wants: the font's natural advances read
+        // loose at display sizes.
+        TextKit.Draw(canvas, ClockText(CurrentSettings), left + 16, top + 28, 34,
+            ShellUi.Text, TextKit.Semibold, tracking: -1.0f);
+        var date = DateText(CurrentSettings);
+        if (date.Length > 0)
+        {
+            TextKit.Draw(canvas, date.ToUpperInvariant(), left + 18, top + 70, 9.5f,
+                ShellUi.Fade(ShellUi.Muted, 0.95f), TextKit.Monospace, tracking: 0.5f);
+        }
     }
 
     private void DrawSystemWidget(SKCanvas canvas, float left, float top, float width, WinotchSettings settings)
     {
         var metrics = settings.Widgets.SystemMetrics;
-        var rows = new List<(string Label, string Value, SKTypeface? Face, string? Icon)>();
-        if (metrics.Cpu) rows.Add(("CPU", $"{SystemStats.CpuPercent:0}%", null, null));
-        if (metrics.Memory) rows.Add(("MEM", $"{SystemStats.MemoryPercent:0}%", null, null));
-        if (metrics.Battery) rows.Add(("BAT", $"{Battery.Percent}%", null, Battery.IsCharging ? "\uE945" : null));
-        if (metrics.Network) rows.Add(("NET", $"{SystemStats.NetDownKbps:0} \u2193  {SystemStats.NetUpKbps:0} \u2191 KB/s", TextKit.Emoji, null));
-        if (rows.Count == 0) rows.Add(("—", "No metrics enabled", null, null));
-
-        var rowY = top + 34f;
-        foreach (var (label, value, face, icon) in rows)
+        // A metric is a label, a value and — where the value is a proportion — a
+        // hairline poured to that proportion. The numbers are the point, but the
+        // bar is what makes "busy or idle?" answerable without reading digits.
+        var rows = new List<(string Label, string Value, SKTypeface? Face, string? Icon, double? Level, Col? LevelColor)>();
+        if (metrics.Cpu) rows.Add(("CPU", $"{SystemStats.CpuPercent:0}%", null, null, SystemStats.CpuPercent / 100.0, null));
+        if (metrics.Memory) rows.Add(("MEM", $"{SystemStats.MemoryPercent:0}%", null, null, SystemStats.MemoryPercent / 100.0, null));
+        if (metrics.Battery)
         {
-            TextKit.Draw(canvas, label, left + 14, rowY + 5, 10.5f, ShellUi.Fade(ShellUi.Muted, 1), TextKit.Monospace);
+            rows.Add(("BAT", $"{Battery.Percent}%", null, Battery.IsCharging ? "\uE945" : null,
+                Battery.Percent / 100.0,
+                Battery.IsCharging ? ShellUi.Ok : Battery.Percent <= 20 ? ShellUi.Danger : null));
+        }
+        if (metrics.Network)
+        {
+            // The arrows come from the emoji face: the mono faces on Windows do
+            // not all carry U+2191/2193, and a missing arrow is a blank gap.
+            rows.Add(("NET", $"{SystemStats.NetDownKbps:0} \u2193  {SystemStats.NetUpKbps:0} \u2191 KB/s",
+                TextKit.Emoji, null, null, null));
+        }
+        if (rows.Count == 0) rows.Add(("—", "No metrics enabled", null, null, null, null));
+
+        var contentLeft = left + 16;
+        var contentRight = left + width - 16;
+        var rowY = top + 32f;
+        foreach (var (label, value, face, icon, level, levelColor) in rows)
+        {
+            TextKit.Draw(canvas, label, contentLeft, rowY + 2, 9f,
+                ShellUi.Fade(ShellUi.Muted, 1), TextKit.Monospace, tracking: 0.5f);
             var valueFace = face ?? TextKit.Monospace;
-            var valueWidth = TextKit.Measure(value, 10.5f, valueFace);
-            TextKit.Draw(canvas, value, left + width - 14 - valueWidth - (icon is null ? 0 : 16),
-                rowY + 5, 10.5f, ShellUi.Text, valueFace);
+            // A narrow column can make the widest value (the network pair, or
+            // "No metrics enabled") wider than the row; clip it there so it can
+            // never run back over its own label.
+            var shownValue = ShellUi.Ellipsize(value,
+                contentRight - contentLeft - (icon is null ? 0 : 15), 10.5f, valueFace);
+            var valueWidth = TextKit.Measure(shownValue, 10.5f, valueFace);
+            TextKit.Draw(canvas, shownValue, contentRight - valueWidth - (icon is null ? 0 : 15),
+                rowY, 10.5f, ShellUi.Text, valueFace);
             if (icon is not null)
             {
-                ShellUi.DrawGlyph(canvas, icon, left + width - 14 - 9, rowY + 12, 11.5f, ShellUi.Ok);
+                ShellUi.DrawGlyph(canvas, icon, contentRight - 8, rowY + 7, 11.5f, ShellUi.Ok);
+            }
+            if (level is { } fill)
+            {
+                // Fill only, no trough: a full-width groove under a label reads as
+                // an input's underline. A line that stops where the value stops
+                // reads as a level, which is what it is.
+                var poured = (float)((contentRight - contentLeft) * Math.Clamp(fill, 0, 1));
+                if (poured > 1)
+                {
+                    FillRound(canvas, contentLeft, rowY + 18, poured, 2, 1,
+                        ShellUi.Fade(levelColor ?? ShellUi.Accent, 0.6f));
+                }
             }
             rowY += 24;
         }
@@ -2433,24 +2690,62 @@ public sealed class IslandShell
             return;
         }
         var right = left + width;
-        var textX = left + 12;
-        if (media.ArtBase64 is { Length: > 0 } artB64 && TryGetArt(artB64, 52, out var art))
-        {
-            canvas.DrawBitmap(art!, new SKRect(left + 12, top + 14, left + 64, top + 66));
-            textX = left + 76;
-        }
-        TextKit.Draw(canvas,
-            ShellUi.Ellipsize(media.Title.Length > 0 ? media.Title : "Untitled", right - textX - 16 - 100, 12.5f, TextKit.Semibold),
-            textX, top + 30, 12.5f, ShellUi.Text, TextKit.Semibold);
-        TextKit.Draw(canvas,
-            ShellUi.Ellipsize(media.Artist.Length > 0 ? media.Artist : "Unknown artist", right - textX - 16 - 100, 10f, TextKit.Regular),
-            textX, top + 47, 10f, ShellUi.Fade(ShellUi.Muted, 1));
 
-        var buttonCy = top + 37;
-        var buttonRight = right - 16;
-        DrawIconButton(canvas, buttonRight - 66, buttonCy, "\uE892", MediaPrevRequested);
-        DrawIconButton(canvas, buttonRight - 34, buttonCy, media.Playing ? "\uE769" : "\uE768", MediaPlayPauseRequested);
-        DrawIconButton(canvas, buttonRight - 2, buttonCy, "\uE893", MediaNextRequested);
+        // Sleeve, then the text block, then the transport on the far right: the
+        // card reads left to right like a record beside its controls. The play
+        // button is the only solid shape on it — the other two are quiet, so
+        // there is one obvious thing to press.
+        const float artSize = 42f;
+        var artRect = new SKRect(left + 16, top + 27, left + 16 + artSize, top + 27 + artSize);
+        FillRound(canvas, artRect.Left, artRect.Top, artRect.Width, artRect.Height, 8,
+            ShellUi.Fade(ShellUi.Text, 0.08));
+        if (media.ArtBase64 is { Length: > 0 } artB64 && TryGetArt(artB64, (int)artSize, out var art))
+        {
+            canvas.Save();
+            using (var clip = new SKPath())
+            {
+                clip.AddRoundRect(artRect, 8, 8);
+                canvas.ClipPath(clip, SKClipOperation.Intersect, true);
+            }
+            canvas.DrawBitmap(art!, artRect);
+            canvas.Restore();
+        }
+        else
+        {
+            ShellUi.DrawGlyph(canvas, "\uE189", artRect.MidX, artRect.MidY, 17, ShellUi.Accent);
+        }
+
+        var textLeft = artRect.Right + 12;
+        // The transport reserve is the text block's right edge: a long title
+        // ellipsizes before it reaches the buttons instead of under them.
+        var transportLeft = right - 94;
+        var textWidth = Math.Max(40, transportLeft - textLeft - 8);
+        TextKit.DrawLeftCentered(canvas,
+            ShellUi.Ellipsize(media.Title.Length > 0 ? media.Title : "Untitled", textWidth, 12.5f, TextKit.Semibold),
+            textLeft, top + 39, 12.5f, ShellUi.Text, TextKit.Semibold);
+        TextKit.DrawLeftCentered(canvas,
+            ShellUi.Ellipsize(media.Artist.Length > 0 ? media.Artist : "Unknown artist", textWidth, 10f, TextKit.Regular),
+            textLeft, top + 55, 10f, ShellUi.Fade(ShellUi.Muted, 1), TextKit.Regular);
+
+        // Centred on the artwork, and low enough that the cells clear the
+        // header's control band: the transport used to sit under the ✕, so a
+        // click aimed at the close button could skip the track instead. The
+        // three cells tile exactly, so no button steals its neighbour's click.
+        var transportCy = top + 48;
+        const float cellWidth = 28f;
+        var nextCell = new SKRect(right - 2 - cellWidth, transportCy - 14, right - 2, transportCy + 14);
+        var playCell = new SKRect(nextCell.Left - cellWidth, nextCell.Top, nextCell.Left, nextCell.Bottom);
+        var prevCell = new SKRect(playCell.Left - cellWidth, playCell.Top, playCell.Left, playCell.Bottom);
+        DrawTransportButton(canvas, prevCell, "\uE892", MediaPrevRequested);
+        DrawTransportButton(canvas, nextCell, "\uE893", MediaNextRequested);
+        if (playCell.Contains(new SKPoint((float)_cursorX, (float)_cursorY))) AnyHoverButton = true;
+        var pressed = IsPressed(playCell);
+        ShellUi.FillCircle(canvas, playCell.MidX, transportCy, pressed ? 13f : 14f,
+            ShellUi.Fade(ShellUi.Accent, 0.95));
+        if (pressed) ShellUi.FillCircle(canvas, playCell.MidX, transportCy, 13f, PressVeil);
+        ShellUi.DrawGlyph(canvas, media.Playing ? "\uE769" : "\uE768", playCell.MidX, transportCy,
+            pressed ? 12f : 12.5f, ShellUi.OnAccent);
+        RegisterButton(playCell, MediaPlayPauseRequested);
 
         DrawSeekBar(canvas, left, top, right, media);
         DrawVolumeRow(canvas, left, top, right);
@@ -2505,25 +2800,28 @@ public sealed class IslandShell
         var volumeCy = top + 177;
         DrawIconButton(canvas, left + 24, volumeCy, _mediaVolumeMuted ? "\uE767" : "\uE74F",
             _mediaVolumeAvailable ? VolumeMuteRequested : null);
+        var volumeLevel = Math.Clamp(_volumePreview ?? _mediaVolumeLevel, 0f, 1f);
+        var volumeLabel = _mediaVolumeMuted ? "Muted" : $"{Math.Round(volumeLevel * 100)}%";
+        var volumeLabelWidth = TextKit.Measure(volumeLabel, 9f, TextKit.Semibold);
+        TextKit.Draw(canvas, volumeLabel, right - 16 - volumeLabelWidth, volumeCy - 6, 9f,
+            _mediaVolumeMuted ? ShellUi.Ok : ShellUi.Fade(ShellUi.Muted, 1), TextKit.Semibold);
         var volumeLeft = left + 46;
-        var volumeRight = right - 16;
+        var volumeRight = right - 16 - volumeLabelWidth - 8;
         var volumeStrip = new SKRect(volumeLeft, volumeCy - 10, volumeRight, volumeCy + 10);
         _mediaVolumeRect = volumeStrip;
         _mediaVolumeRectScreen = ScreenRect(volumeStrip);
         FillRound(canvas, volumeLeft, volumeCy - 2, volumeRight - volumeLeft, 4, 2,
             _mediaVolumeAvailable ? ShellUi.Hairline : ShellUi.Fade(ShellUi.Hairline, 0.45));
-        var volumeFill = _mediaVolumeMuted ? 0 : Math.Clamp(_volumePreview ?? _mediaVolumeLevel, 0f, 1f);
+        var volumeFill = _mediaVolumeMuted ? 0 : volumeLevel;
         if (volumeFill > 0.01f && _mediaVolumeAvailable)
         {
             FillRound(canvas, volumeLeft, volumeCy - 2, (volumeRight - volumeLeft) * volumeFill, 4, 2,
                 ShellUi.Fade(ShellUi.Accent, 0.9));
         }
-        if (_mediaVolumeAvailable && (volumeStrip.Contains((float)_cursorX, (float)_cursorY) || _volumePreview is not null))
+        if (_mediaVolumeAvailable && (volumeStrip.Contains(new SKPoint((float)_cursorX, (float)_cursorY)) || _volumePreview is not null))
         {
-            var handleX = volumeLeft + (volumeRight - volumeLeft) * volumeFill;
-            ShellUi.FillCircle(canvas, handleX, volumeCy, 5, ShellUi.Text);
-            TextKit.DrawCentered(canvas, _mediaVolumeMuted ? "Muted" : $"{Math.Round(volumeFill * 100)}%",
-                handleX, volumeCy - 9, 9.5f, _mediaVolumeMuted ? ShellUi.Ok : ShellUi.Text, TextKit.Semibold);
+            ShellUi.FillCircle(canvas, volumeLeft + (volumeRight - volumeLeft) * volumeFill, volumeCy,
+                5, ShellUi.Text);
         }
     }
 
@@ -2660,11 +2958,16 @@ public sealed class IslandShell
     private void DrawNotesWidget(SKCanvas canvas, float left, float top, float width, WinotchSettings settings)
     {
         var text = settings.Widgets.Notes;
-        var x = left + 14;
+        var x = left + 16;
         if (string.IsNullOrWhiteSpace(text))
         {
+            // Empty is an invitation, not an error. The hint takes the text
+            // column and a faint pencil holds the right margin, so the card
+            // reads as a place to write; the whole surface opens the editor.
             TextKit.DrawWrapped(canvas, "Jot something down — tap this card to open the editor.",
-                x, top + 46, width - 28, 11.5f, ShellUi.Fade(ShellUi.Muted, 0.9f));
+                x, top + 34, width - 104, 10.5f, ShellUi.Fade(ShellUi.Muted, 0.9f), lineHeight: 14f);
+            ShellUi.DrawGlyph(canvas, "\uE70F", left + width - 36, top + 52, 18,
+                ShellUi.Fade(ShellUi.Muted, 0.45f));
         }
         else
         {
@@ -2672,59 +2975,75 @@ public sealed class IslandShell
             var shown = Math.Min(3, lines.Length);
             for (var i = 0; i < shown; i++)
             {
-                TextKit.Draw(canvas, ShellUi.Ellipsize(lines[i], width - 28, 11.5f, TextKit.Regular),
-                    x, top + 40 + i * 17, 11.5f, ShellUi.Text);
+                // The last line fades when it is not the last one there is:
+                // a quiet cut says "there is more" without an ellipsis sentence.
+                // 0.62 is the lightest step that still clears 4.5:1 on the light
+                // card; lower reads as disabled rather than as a continuation.
+                var last = i == shown - 1 && lines.Length > shown;
+                TextKit.Draw(canvas, ShellUi.Ellipsize(lines[i], width - 32, 11.5f, TextKit.Regular),
+                    x, top + 32 + i * 16, 11.5f,
+                    last ? ShellUi.Fade(ShellUi.Text, 0.62f) : ShellUi.Text);
             }
             if (lines.Length > shown)
             {
-                TextKit.Draw(canvas, $"\u2026 +{lines.Length - shown} more lines", x, top + 40 + shown * 17,
-                    10.5f, ShellUi.Fade(ShellUi.Muted, 0.9f));
+                var more = $"+{lines.Length - shown} more";
+                TextKit.Draw(canvas, more, left + width - 16 - TextKit.Measure(more, 9f, TextKit.Monospace),
+                    top + 86, 9f, ShellUi.Fade(ShellUi.Muted, 0.9f), TextKit.Monospace);
             }
         }
-        var count = $"{text.Length} chars";
-        TextKit.Draw(canvas, count, left + width - 14 - TextKit.Measure(count, 10, TextKit.Monospace), top + 90,
-            10f, ShellUi.Fade(ShellUi.Muted, 0.85f), TextKit.Monospace);
-        RegisterButton(new SKRect(left + 10, top + 32, left + width - 10, top + 100), NotesEditRequested);
+        // The body is drawn through the card's size scale, so the target uses
+        // the same local coordinate as the first drawn line and lands on it at
+        // every size. The header registers after the body, so its controls win
+        // the sliver where the two overlap.
+        var bodyTop = top + 32f;
+        RegisterButton(new SKRect(left + 10, bodyTop, left + width - 10, top + 102), NotesEditRequested);
     }
 
     private void DrawWeatherWidget(SKCanvas canvas, float left, float top, float width, WinotchSettings settings)
     {
         var config = settings.Widgets.Weather;
-        var x = left + 14;
+        var x = left + 16;
+        var right = left + width;
         var snapshot = Weather;
         var fahrenheit = TemperatureFormatter.UsesFahrenheit(settings.General.WeatherTemperatureUnit);
         if (snapshot is null && !config.HasLocation)
         {
-            TextKit.Draw(canvas, "No location set yet.", x, top + 42, 11.5f, ShellUi.Fade(ShellUi.Muted, 1));
-            var chip = ChipRight(canvas, "set location", left + width - 22, top + 50, false);
+            TextKit.Draw(canvas, "No location set yet.", x, top + 38, 11.5f, ShellUi.Fade(ShellUi.Muted, 0.95f));
+            var chip = ChipRight(canvas, "set location", right - 16, top + 88, false);
             RegisterButton(chip, WeatherEditRequested);
             return;
         }
         if (snapshot is null)
         {
             TextKit.Draw(canvas, ShellUi.Ellipsize($"Loading weather for {config.City}\u2026", width - 40, 11.5f, TextKit.Regular),
-                x, top + 46, 11.5f, ShellUi.Fade(ShellUi.Muted, 1));
+                x, top + 44, 11.5f, ShellUi.Fade(ShellUi.Muted, 1));
             return;
         }
-        TextKit.DrawCentered(canvas, snapshot.Emoji, x + 18, top + 52, 22, ShellUi.Text, TextKit.Emoji);
+
+        // Temperature as the card's figure, the sky on the right, and the four
+        // numbers you actually dress for along the bottom. The city moved up
+        // into the header, where it stops being repeated underneath the sky.
         var temperature = TemperatureFormatter.Format(snapshot.Temp, fahrenheit);
-        TextKit.Draw(canvas, temperature, x + 42, top + 42, 24, ShellUi.Text, TextKit.Semibold);
-        var meta = $"{snapshot.Label} · feels {TemperatureFormatter.Format(snapshot.Feels, fahrenheit)} · H {TemperatureFormatter.Format(snapshot.Max, fahrenheit)} L {TemperatureFormatter.Format(snapshot.Min, fahrenheit)}";
-        var textWidth = Math.Max(70, width - 76); // keep clear of the emoji/temp block
-        TextKit.Draw(canvas, ShellUi.Ellipsize(meta, textWidth, 10.5f, TextKit.Regular), x + 42, top + 72, 10.5f, ShellUi.Fade(ShellUi.Muted, 1));
+        var high = TemperatureFormatter.Format(snapshot.Max, fahrenheit);
+        var low = TemperatureFormatter.Format(snapshot.Min, fahrenheit);
+        var feels = TemperatureFormatter.Format(snapshot.Feels, fahrenheit);
+
+        TextKit.Draw(canvas, temperature, x, top + 30, 30, ShellUi.Text, TextKit.Semibold, tracking: -0.8f);
+        TextKit.DrawCentered(canvas, snapshot.Emoji, right - 46, top + 50, 26, ShellUi.Text, TextKit.Emoji);
+        TextKit.Draw(canvas, ShellUi.Ellipsize(snapshot.Label, width - 108, 11f, TextKit.Regular),
+            x + 2, top + 70, 11f, ShellUi.Fade(ShellUi.Muted, 1));
+
+        var range = $"H {high}   L {low}";
+        var rangeWidth = TextKit.MeasureTracked(range, 9f, TextKit.Monospace, 0.3f);
+        TextKit.Draw(canvas, range, right - 16 - rangeWidth, top + 74, 9f,
+            ShellUi.Fade(ShellUi.Muted, 0.9f), TextKit.Monospace, tracking: 0.3f);
+
         var rainStatus = string.IsNullOrWhiteSpace(snapshot.RainStatus) ? RainStatus : snapshot.RainStatus;
-        if (!string.IsNullOrWhiteSpace(rainStatus))
-        {
-            var raining = rainStatus == "Rain now";
-            TextKit.Draw(canvas, ShellUi.Ellipsize(rainStatus, textWidth, 10f, TextKit.Regular), x + 42, top + 88,
-                10f, ShellUi.Fade(raining ? ShellUi.Accent : ShellUi.Muted, 0.95f));
-            TextKit.Draw(canvas, ShellUi.Ellipsize(snapshot.City, textWidth, 9.5f, TextKit.Regular), x + 42, top + 103,
-                9.5f, ShellUi.Fade(ShellUi.Muted, 0.75f));
-        }
-        else
-        {
-            TextKit.Draw(canvas, ShellUi.Ellipsize(snapshot.City, textWidth, 10f, TextKit.Regular), x + 42, top + 88, 10f, ShellUi.Fade(ShellUi.Muted, 0.85f));
-        }
+        var footer = string.IsNullOrWhiteSpace(rainStatus) ? $"FEELS {feels}" : rainStatus.ToUpperInvariant();
+        TextKit.Draw(canvas, ShellUi.Ellipsize(footer, width - 32, 9f, TextKit.Monospace),
+            x, top + 96, 9f,
+            ShellUi.Fade(rainStatus.Length > 0 ? ShellUi.Accent : ShellUi.Muted, 0.95f),
+            TextKit.Monospace, tracking: 0.4f);
     }
 
     private void DrawLauncherWidget(SKCanvas canvas, float left, float top, float width, WinotchSettings settings)
@@ -2736,10 +3055,10 @@ public sealed class IslandShell
             // row — it used to run under the chip and off the card edge in
             // two-column mode (the hint is ~277px, a column card ~290px).
             var chipW = TextKit.Measure("add apps", 11f, TextKit.Semibold) + 24;
-            var hint = ShellUi.Ellipsize("No apps yet — add some from the \u2699 on this card.",
-                width - 46 - chipW, 11.5f, TextKit.Regular);
-            TextKit.Draw(canvas, hint, left + 14, top + 42, 11.5f, ShellUi.Fade(ShellUi.Muted, 0.9f));
-            var chip = ChipRight(canvas, "add apps", left + width - 22, top + 50, false);
+            var hint = ShellUi.Ellipsize("No apps yet — hover this card for its \u2699.",
+                width - 48 - chipW, 11.5f, TextKit.Regular);
+            TextKit.Draw(canvas, hint, left + 16, top + 42, 11.5f, ShellUi.Fade(ShellUi.Muted, 0.9f));
+            var chip = ChipRight(canvas, "add apps", left + width - 16, top + 50, false);
             RegisterButton(chip, LauncherEditRequested);
             return;
         }
@@ -2756,39 +3075,43 @@ public sealed class IslandShell
             var row = i / columns;
             var centerX = left + 14 + col * tileWidth + tileWidth / 2;
             var centerY = gridY + row * 58 + tileHeight / 2;
-            var hovering = Math.Abs(_cursorX - centerX) <= tileWidth / 2 - 4 && Math.Abs(_cursorY - centerY) <= tileHeight / 2;
-            if (hovering)
+            var tile = new SKRect(centerX - tileWidth / 2 + 2, centerY - tileHeight / 2,
+                centerX + tileWidth / 2 - 2, centerY + tileHeight / 2);
+            var hovering = tile.Contains(new SKPoint((float)_cursorX, (float)_cursorY));
+            if (hovering) AnyHoverButton = true;
+            var pressed = IsPressed(tile);
+            if (hovering || pressed)
             {
-                FillRound(canvas, centerX - tileWidth / 2 + 2, centerY - tileHeight / 2, tileWidth - 4, tileHeight, 10, ShellUi.CardHover);
+                FillRound(canvas, tile.Left, tile.Top, tile.Width, tile.Height, 11,
+                    hovering ? ShellUi.CardHover : ShellUi.Fade(ShellUi.CardHover, 0.65f));
+                if (pressed) FillRound(canvas, tile.Left, tile.Top, tile.Width, tile.Height, 11, PressVeil);
             }
             var app = apps[i];
             var iconCy = centerY - 12;
-            const float iconHalf = 14f;
+            // Press compresses the icon and not the tile, so the grid holds
+            // still while the thing under the finger answers.
+            var iconScale = pressed ? 0.92f : 1f;
+            var iconHalf = 14f * iconScale;
             var icon = AppIcons.GetBitmap(app);
             if (icon is not null)
             {
-                // Real app icon; a soft accent glow behind it carries the
-                // hover response the letter bubble used to provide.
-                if (hovering)
-                {
-                    ShellUi.FillCircle(canvas, centerX, iconCy, 16, ShellUi.Fade(ShellUi.Accent, 0.26));
-                }
                 canvas.DrawBitmap(icon, new SKRect(centerX - iconHalf, iconCy - iconHalf,
                     centerX + iconHalf, iconCy + iconHalf));
             }
             else
             {
                 // No readable icon — keep the letter bubble as the fallback.
-                ShellUi.FillCircle(canvas, centerX, iconCy, 14, ShellUi.Fade(ShellUi.Accent, hovering ? 0.5 : 0.22));
+                ShellUi.FillCircle(canvas, centerX, iconCy, 14 * iconScale,
+                    ShellUi.Fade(ShellUi.Accent, hovering ? 0.5 : 0.22));
                 var name = app.Label.Trim();
                 var initial = name.Length > 0 ? char.ToUpperInvariant(name[0]).ToString() : "\u2022";
-                TextKit.DrawCentered(canvas, initial, centerX, iconCy, 12.5f,
+                TextKit.DrawCentered(canvas, initial, centerX, iconCy, 12.5f * iconScale,
                     hovering ? ShellUi.Text : ShellUi.Fade(ShellUi.Text, 0.9f), TextKit.Semibold);
             }
             TextKit.DrawCentered(canvas, ShellUi.Ellipsize(app.Label, tileWidth - 6, 9.5f, TextKit.Regular),
-                centerX, centerY + 15, 9.5f, ShellUi.Fade(ShellUi.Muted, 1));
-            RegisterButton(new SKRect(centerX - tileWidth / 2, centerY - tileHeight / 2,
-                centerX + tileWidth / 2, centerY + tileHeight / 2), () => LaunchAppRequested?.Invoke(app));
+                centerX, centerY + 15, 9.5f,
+                hovering ? ShellUi.Text : ShellUi.Fade(ShellUi.Muted, 1));
+            RegisterButton(tile, () => LaunchAppRequested?.Invoke(app));
         }
     }
 
@@ -2798,39 +3121,45 @@ public sealed class IslandShell
         var accent = isBreak ? ShellUi.Ok : ShellUi.Accent;
         var remaining = FocusLabel();
         var phase = Focus.IsActive ? Focus.PhaseLabel.ToUpperInvariant() : "";
-        var session = Focus.CompletedFocusCycles > 0 ? $"SESSION {Focus.CompletedFocusCycles + 1}" : "";
         var right = left + width;
-        var contentLeft = left + 12;
-        var contentRight = right - 12;
-        var remainingWidth = remaining.Length > 0
-            ? TextKit.Measure(remaining, 16, TextKit.Monospace)
-            : 0;
+        var contentLeft = left + 16;
+        var contentRight = right - 16;
+        // Everything on this card starts below the header band: a 20px countdown
+        // set from the card's top edge ran straight under the management cluster
+        // that appears on hover.
+        const float bodyTop = 26f;
 
-        // On an active timer, give the phase/session label and clock separate
-        // sides of the first row; in idle mode show a single centered prompt.
         if (Focus.IsActive)
         {
-            var label = session.Length > 0 ? $"{phase}  {session}" : phase;
-            var maxLabelWidth = Math.Max(0, contentRight - contentLeft - remainingWidth - 12);
-            TextKit.Draw(canvas, ShellUi.Ellipsize(label, (float)maxLabelWidth, 9.5f, TextKit.Monospace),
-                contentLeft, top + 10, 9.5f, accent, TextKit.Monospace);
-            TextKit.Draw(canvas, remaining, contentRight - remainingWidth, top + 8, 16,
+            // The countdown is the card's figure while a session runs, so it is
+            // set at display weight; the phase sits opposite it as a tracked
+            // kicker, baseline-aligned with the figures it names.
+            TextKit.Draw(canvas, remaining, contentLeft, top + bodyTop, 20,
                 isBreak ? ShellUi.Ok : ShellUi.Text, TextKit.Monospace);
+            var phaseWidth = TextKit.MeasureTracked(phase, 9f, TextKit.Monospace, 0.5f);
+            var maxPhaseWidth = Math.Max(0, contentRight - (contentLeft + 70) - 12);
+            TextKit.Draw(canvas, ShellUi.Ellipsize(phase, (float)maxPhaseWidth, 9f, TextKit.Monospace),
+                contentRight - Math.Min(phaseWidth, maxPhaseWidth), top + bodyTop + 11, 9f,
+                accent, TextKit.Monospace, tracking: 0.5f);
         }
         else
         {
-            TextKit.DrawCentered(canvas, "Choose a focus session", left + width / 2,
-                top + 14, 11f, ShellUi.Fade(ShellUi.Muted, 0.95f), TextKit.Regular);
+            // Idle: a kicker instead of a centred sentence — the presets below
+            // are the instruction, and a line of prose explaining a row of
+            // buttons is one line too many.
+            TextKit.Draw(canvas, "CHOOSE A SESSION", contentLeft, top + bodyTop, 9f,
+                ShellUi.Fade(accent, 0.9f), TextKit.Monospace, tracking: 0.5f);
         }
 
-        var barLeft = contentLeft;
-        var barWidth = Math.Max(0, contentRight - contentLeft);
-        var barY = top + 34;
-        FillRound(canvas, barLeft, barY, barWidth, 4, 2, ShellUi.Hairline);
+        // The track only exists while a session does: an empty groove under a
+        // kicker is a rule with nothing to say.
         var progress = Focus.ProgressAt(DateTimeOffset.UtcNow);
         if (progress > 0.01)
         {
-            FillRound(canvas, barLeft, barY, (float)(barWidth * progress), 4, 2,
+            var barWidth = Math.Max(0, contentRight - contentLeft);
+            const float barY = 58f;
+            FillRound(canvas, contentLeft, top + barY, barWidth, 4, 2, ShellUi.Hairline);
+            FillRound(canvas, contentLeft, top + barY, (float)(barWidth * progress), 4, 2,
                 ShellUi.Fade(accent, 0.9));
         }
         DrawFocusActions(canvas, left, top, width, accent);
@@ -2886,13 +3215,20 @@ public sealed class IslandShell
         var rows = Math.Min(5, ClipboardItems.Count);
         // Clear sits on its own line below the card header, clear of the ✕ /
         // arrow buttons that live in the top+16 row (it used to overlap them).
-        var clearRect = ChipRight(canvas, "Clear", right - 14, top + 46, false);
+        var clearRect = ChipRight(canvas, "Clear", right - 14, top + 48, false);
         RegisterButton(clearRect, ClearClipboardRequested);
 
         var rowY = top + 64f;
         for (var i = 0; i < rows; i++)
         {
             DrawClipboardRow(canvas, left, right, rowY, ClipboardItems[i]);
+            // Rows are separated by a hairline rather than by whitespace alone:
+            // clipped previews of different lengths otherwise run together.
+            if (i < rows - 1)
+            {
+                FillRound(canvas, left + 16, rowY + 34, right - left - 32, 1, 0.5f,
+                    ShellUi.Fade(ShellUi.Hairline, 0.7f));
+            }
             rowY += 36;
         }
     }
@@ -2998,7 +3334,10 @@ public sealed class IslandShell
         if (_blend <= 0.5) return null;
         foreach (var (id, left, top, width, height) in PanelCards())
         {
-            if (xDip >= left && xDip <= left + width && yDip >= top && yDip <= top + height) return id;
+            // Hit the top the card is actually drawn at: during the 280ms reorder
+            // slide it is between slots, and the cluster should follow the pixels.
+            var drawnTop = CardTop(id, top);
+            if (xDip >= left && xDip <= left + width && yDip >= drawnTop && yDip <= drawnTop + height) return id;
         }
         return null;
     }
@@ -3133,67 +3472,181 @@ public sealed class IslandShell
 
     private void DrawClipboardRow(SKCanvas canvas, float left, float right, float rowY, ClipboardEntry entry)
     {
+        var row = new SKRect(left + 6, rowY, right - 6, rowY + 32);
+        var hovering = row.Contains(new SKPoint((float)_cursorX, (float)_cursorY));
+        if (hovering)
+        {
+            AnyHoverButton = true;
+            FillRound(canvas, row.Left, row.Top, row.Width, row.Height, 8, ShellUi.Fade(ShellUi.CardHover, 0.65f));
+        }
+
         var chipX = left + 10;
-        var chipY = rowY + 6;
+        var chipY = rowY + 4;
         if (entry.Kind == "image" && entry.ThumbBase64 is { } b64 && TryGetThumb(b64, out var thumb))
         {
             canvas.DrawBitmap(thumb, new SKRect(chipX, chipY, chipX + 24, chipY + 24));
         }
         else
         {
-            FillRound(canvas, chipX, chipY, 24, 24, 6, ShellUi.CardHover);
+            FillRound(canvas, chipX, chipY, 24, 24, 7, ShellUi.Fade(ShellUi.CardHover, 1));
             var letter = entry.Kind == "text" ? "T" : "F";
-            TextKit.DrawCentered(canvas, letter, chipX + 12, chipY + 12, 11, ShellUi.Fade(ShellUi.Muted, 1), TextKit.Semibold);
+            TextKit.DrawCentered(canvas, letter, chipX + 12, chipY + 12, 11,
+                ShellUi.Fade(ShellUi.Muted, 1), TextKit.Semibold);
         }
 
         var textX = chipX + 34;
         var copyX = right - 36;
-        var delX = right - 9;
-        var text = ShellUi.Ellipsize(entry.Preview(60), copyX - textX - 8, 11f, TextKit.Regular);
-        TextKit.Draw(canvas, text, textX, chipY + 6, 11f, ShellUi.Text);
+        var delX = right - 12;
+        var text = ShellUi.Ellipsize(entry.Preview(60), copyX - textX - 12, 11f, TextKit.Regular);
+        TextKit.Draw(canvas, text, textX, chipY + 7, 11f,
+            hovering ? ShellUi.Text : ShellUi.Fade(ShellUi.Text, 0.94f));
 
-        ShellUi.DrawGlyph(canvas, "\uE8C8", copyX, chipY + 12, 11.5f, ShellUi.Muted);
-        ShellUi.DrawGlyph(canvas, "\uE74D", delX, chipY + 12, 11.5f, ShellUi.Muted);
+        // The text column is the copy target. Without this the row painted a
+        // hover wash and did nothing when you clicked the text you were
+        // pointing at; the glyphs are registered after, so they still win.
+        RegisterButton(new SKRect(left + 6, rowY + 2, right - 50, rowY + 34),
+            () => CopyClipboardEntryRequested?.Invoke(entry.Id));
+
+        // The row's two actions stay quiet until the row is under the pointer:
+        // a column of copy / delete glyphs down the card competes with the text
+        // it is describing.
+        if (hovering)
+        {
+            ShellUi.FillCircle(canvas, copyX, chipY + 12, 10, ShellUi.Fade(ShellUi.PanelBottom, 0.55f));
+            ShellUi.FillCircle(canvas, delX, chipY + 12, 10, ShellUi.Fade(ShellUi.PanelBottom, 0.55f));
+        }
+        ShellUi.DrawGlyph(canvas, "\uE8C8", copyX, chipY + 12, 11.5f,
+            ShellUi.Fade(ShellUi.Text, hovering ? 0.9 : 0.5));
+        ShellUi.DrawGlyph(canvas, "\uE74D", delX, chipY + 12, 11.5f,
+            ShellUi.Fade(ShellUi.Text, hovering ? 0.9 : 0.5));
         RegisterButton(new SKRect(copyX - 11, chipY - 2, copyX + 11, chipY + 26),
             () => CopyClipboardEntryRequested?.Invoke(entry.Id));
         RegisterButton(new SKRect(delX - 11, chipY - 2, delX + 11, chipY + 26),
             () => DeleteClipboardEntryRequested?.Invoke(entry.Id));
     }
 
+    /// <summary>One widget card's skin: a slip of paper laid on the ink sheet.
+    /// The fill is the card; the light is a soft sheen across the top and an
+    /// edge that is brightest where that light lands, fading to the bottom. A
+    /// stroke of even weight all the way round is what turns a stack of cards
+    /// into a grid of boxes, and it was the last wireframe left in the design.
+    /// A card whose whole surface is clickable also lifts under the pointer.
+    /// </summary>
     private void DrawCard(SKCanvas canvas, float x, float y, float w, float h,
-        float radius, float borderWidth)
+        float radius, float borderWidth, bool liftOnHover = false)
     {
         if (!GlossySkin)
         {
             FillRound(canvas, x, y, w, h, radius, ShellUi.Card);
-            // A card on an ink sheet is defined by its fill, not by its frame:
-            // the edge is only there so a dark card does not dissolve into the
-            // dark panel, and at full weight it turns the stack into a grid of
-            // boxes.
-            ShellUi.StrokeRound(canvas, x, y, w, h, radius, borderWidth,
-                ShellUi.Fade(ShellUi.Stroke, 0.36));
+
+            var face = new SKRect(x, y, x + w, y + h);
+            var sheenHeight = Math.Min(h * 0.45f, 44f);
+            canvas.Save();
+            using (var clip = new SKPath())
+            {
+                clip.AddRoundRect(face, radius, radius);
+                canvas.ClipPath(clip, SKClipOperation.Intersect, antialias: true);
+            }
+            using (var sheenShader = SKShader.CreateLinearGradient(
+                new SKPoint(0, y), new SKPoint(0, y + sheenHeight),
+                new[] { ShellUi.Fade(ShellUi.Text, 0.035).ToSk(), ShellUi.Fade(ShellUi.Text, 0).ToSk() },
+                new[] { 0f, 1f }, SKShaderTileMode.Clamp))
+            using (var sheen = new SKPaint { Shader = sheenShader, IsAntialias = true })
+            {
+                canvas.DrawRect(new SKRect(x, y, x + w, y + sheenHeight), sheen);
+            }
+            canvas.Restore();
+
+            if (liftOnHover && IsPointerOver(face))
+            {
+                // The whole surface opens the editor, so the whole surface
+                // offers the hand that says so.
+                AnyHoverButton = true;
+                FillRound(canvas, x, y, w, h, radius, ShellUi.Fade(ShellUi.CardHover, 0.75));
+                if (IsPressed(face)) FillRound(canvas, x, y, w, h, radius, PressVeil);
+            }
+
+            // Keep the gradient objects owned: a shader assigned to a paint is
+            // a separate native object, and eleven cards repainting through a
+            // fade would otherwise leave them to the finalizer.
+            using var edgeShader = SKShader.CreateLinearGradient(
+                new SKPoint(0, y), new SKPoint(0, y + h),
+                new[]
+                {
+                    ShellUi.Fade(ShellUi.Text, 0.13).ToSk(),
+                    ShellUi.Fade(ShellUi.Stroke, 0.34).ToSk(),
+                },
+                new[] { 0f, 1f }, SKShaderTileMode.Clamp);
+            using var edge = new SKPaint
+            {
+                Style = SKPaintStyle.Stroke,
+                StrokeWidth = borderWidth,
+                IsAntialias = true,
+                Shader = edgeShader,
+            };
+            canvas.DrawRoundRect(x, y, w, h, radius, radius, edge);
             return;
         }
-        // Every card is framed with a translucent graphite body and a paper
-        // edge; both radius and edge weight track this card's chosen scale.
+        // Every glass card is framed with a translucent graphite body and a
+        // paper edge; both radius and edge weight track this card's scale.
         GlossyGlass.DrawCard(canvas, new SKRect(x, y, x + w, y + h), radius, Glass,
             strokeWidth: borderWidth);
     }
 
-    private void DrawCardIconButton(SKCanvas canvas, float cx, float cy, string glyph, Action? action)
+    /// <summary>Whether the pointer is inside a rect in the frame currently
+    /// being drawn. DrawCard runs outside any control frame, so this is window
+    /// space; taking the rect keeps the call honest if that ever changes.</summary>
+    private bool IsPointerOver(SKRect rect) =>
+        rect.Contains(new SKPoint((float)_pointerX, (float)_pointerY));
+
+    private void DrawCardIconButton(SKCanvas canvas, float cx, float cy, string glyph, Action? action,
+        double alpha = 1)
     {
+        if (alpha <= 0.01) return;
         var color = GlossySkin && _resolvedTheme.IsLight ? Col.Rgba(0x2B, 0x25, 0x1E) : ShellUi.Text;
         var hover = GlossySkin && _resolvedTheme.IsLight ? Col.Rgba(0xE7, 0xDF, 0xD1) : ShellUi.CardHover;
-        var hovering = Math.Abs(_cursorX - cx) <= 16 && Math.Abs(_cursorY - cy) <= 16;
+        var hovering = alpha > 0.5 && Math.Abs(_cursorX - cx) <= 16 && Math.Abs(_cursorY - cy) <= 16;
         var bounds = new SKRect(cx - 15, cy - 15, cx + 15, cy + 15);
         var pressed = action is not null && IsPressed(bounds);
         var pressScale = pressed ? 0.94f : 1f;
         // A 15px hover disc at this inset grazed the card stroke. The hit area
         // stays 30px; the visible disc is 13 so it always keeps 5px of air.
-        if (hovering || pressed) ShellUi.FillCircle(canvas, cx, cy, 13 * pressScale, hover);
-        if (pressed) ShellUi.FillCircle(canvas, cx, cy, 13 * pressScale, PressVeil);
-        ShellUi.DrawGlyph(canvas, glyph, cx, cy, 12.5f * pressScale, hovering ? color : ShellUi.Fade(color, 0.82f));
-        if (action is not null) RegisterButton(bounds, action);
+        if (hovering || pressed) ShellUi.FillCircle(canvas, cx, cy, 13 * pressScale,
+            ShellUi.Fade(hover, alpha));
+        if (pressed) ShellUi.FillCircle(canvas, cx, cy, 13 * pressScale,
+            ShellUi.Fade(PressVeil, alpha));
+        var ink = hovering ? color : ShellUi.Fade(color, 0.82);
+        ShellUi.DrawGlyph(canvas, glyph, cx, cy, 12.5f * pressScale, ShellUi.Fade(ink, alpha));
+        // Only live once the cluster is mostly there. The fade is ~130ms, and a
+        // control at 4% opacity is invisible but would still take a click — a
+        // ghost that can remove a widget. Halfway is the point where the eye has
+        // something to aim at.
+        if (action is not null && alpha > 0.5)
+        {
+            if (bounds.Contains(new SKPoint((float)_cursorX, (float)_cursorY))) AnyHoverButton = true;
+            RegisterButton(bounds, action);
+        }
+    }
+
+    /// <summary>A quiet transport button that fills a whole cell. The three
+    /// cells tile edge to edge, so a press near a boundary still belongs to one
+    /// button and never to the one beside it.</summary>
+    private void DrawTransportButton(SKCanvas canvas, SKRect cell, string glyph, Action? action)
+    {
+        var hovering = cell.Contains(new SKPoint((float)_cursorX, (float)_cursorY));
+        var pressed = IsPressed(cell);
+        if (hovering || pressed)
+        {
+            ShellUi.FillCircle(canvas, cell.MidX, cell.MidY, 13, ShellUi.CardHover);
+            if (pressed) ShellUi.FillCircle(canvas, cell.MidX, cell.MidY, 13, PressVeil);
+        }
+        ShellUi.DrawGlyph(canvas, glyph, cell.MidX, cell.MidY, pressed ? 12f : 12.5f,
+            hovering || pressed ? ShellUi.Text : ShellUi.Fade(ShellUi.Text, 0.78f));
+        if (action is not null)
+        {
+            if (hovering) AnyHoverButton = true;
+            RegisterButton(cell, action);
+        }
     }
 
     private void DrawIconButton(SKCanvas canvas, float cx, float cy, string glyph, Action? action)
@@ -3214,6 +3667,12 @@ public sealed class IslandShell
 
         if (action is not null)
         {
+            // Every live control turns the pointer into a hand. Chips and
+            // sliders already did; the icon buttons did not, so the panel's own
+            // + / gear / close and the transport read as pictures of buttons.
+            // The exact hit box, not the slightly larger hover radius: a hand
+            // that appears where a click does nothing is a lie.
+            if (bounds.Contains(new SKPoint((float)_cursorX, (float)_cursorY))) AnyHoverButton = true;
             RegisterButton(bounds, action);
         }
     }
@@ -3236,9 +3695,23 @@ public sealed class IslandShell
 
     private void DrawChip(SKCanvas canvas, string text, float left, float cy, float w, bool selected)
     {
-        var bg = selected ? ShellUi.Accent : ShellUi.CardHover;
-        var fg = selected ? ShellUi.OnAccent : ShellUi.Text;
-        var pressed = IsPressed(new SKRect(left, cy - 14, left + w, cy + 14));
+        var bounds = new SKRect(left, cy - 14, left + w, cy + 14);
+        var hovering = bounds.Contains(new SKPoint((float)_cursorX, (float)_cursorY));
+        var pressed = IsPressed(bounds);
+        if (hovering) AnyHoverButton = true;
+        // A chip is a button, not a lozenge. At rest it is an outline on the
+        // card's paper, so a row of actions stops reading as a stack of grey
+        // pills; hover fills it, and a selected chip is the one solid accent.
+        // Glass keeps its filled treatment, where an outline would fight the
+        // material's own rim.
+        var glass = GlossySkin;
+        var solid = selected || glass || hovering;
+        // The hover fill has to be a step you can actually see on paper: the
+        // 4%-ink CardHover wash measured under 1.2:1 in both themes, which made
+        // the label the only cue that the chip had been picked up. Glass keeps a
+        // resting fill, so there the two steps are 9% and 16% — hover still moves.
+        var bg = selected ? ShellUi.Accent : ShellUi.Fade(ShellUi.Text, hovering ? 0.16 : 0.09);
+        var fg = selected ? ShellUi.OnAccent : hovering ? ShellUi.Text : ShellUi.Fade(ShellUi.Text, 0.86f);
         // A scale transform, not a resize: the chip compresses under the press
         // while the row keeps its layout, so neighbours never shift.
         canvas.Save();
@@ -3249,94 +3722,113 @@ public sealed class IslandShell
             canvas.Scale(pressScale);
             canvas.Translate(-(left + w / 2), -cy);
         }
-        FillRound(canvas, left, cy - 14, w, 28, 14, bg);
+        if (solid) FillRound(canvas, left, cy - 14, w, 28, 14, bg);
+        else
+        {
+            // Drawn from the text ink, not the card's stroke: the stroke at full
+            // strength measures about 1.35:1 on the dark card and 1.55:1 on the
+            // light one, which is a boundary you cannot see at 1px. Text at 24%
+            // measures 2.07:1 on dark and 1.68:1 on light — still quieter than
+            // the label, but the pill exists as a shape rather than a rumour.
+            ShellUi.StrokeRound(canvas, left, cy - 14, w, 28, 14, 1f,
+                ShellUi.Fade(ShellUi.Text, 0.24f));
+        }
         if (pressed) FillRound(canvas, left, cy - 14, w, 28, 14, PressVeil);
         TextKit.DrawCentered(canvas, text, left + w / 2, cy, 11f, fg, TextKit.Semibold);
         canvas.Restore();
     }
 
-    /// <summary>The bottom seek bar: a display-only track unless the session
-    /// supports seeking, in which case it is draggable (press and drag, or
-    /// click to jump) and shows a hover handle plus a live time readout.</summary>
+    /// <summary>The compact card's timeline: elapsed and total at the ends of the
+    /// bar, always readable, with the bar itself draggable. The times sit inline
+    /// rather than in a hover bubble, so seeking never covers the track you are
+    /// looking at — and the card never has to explain itself twice.</summary>
     private void DrawSeekBar(SKCanvas canvas, float left, float top, float right, MediaSnapshot media)
     {
-        var x = left + 12;
-        var y = top + 68;
-        var w = right - left - 24;
         var canSeek = media.CanSeek && media.DurationSeconds > 0;
         _mediaSeekEnabled = canSeek;
-        var strip = new SKRect(x, top + 61, right - 12, top + 77);
+        var ratio = _seekPreview is { } preview
+            ? preview
+            : (float)Math.Clamp(MediaPosition(media) / Math.Max(1, media.DurationSeconds), 0, 1);
+
+        var elapsed = FormatClock(ratio * media.DurationSeconds);
+        var total = FormatClock(media.DurationSeconds);
+        var elapsedWidth = TextKit.Measure(elapsed, 8.5f, TextKit.Monospace);
+        var totalWidth = TextKit.Measure(total, 8.5f, TextKit.Monospace);
+        TextKit.Draw(canvas, elapsed, left + 16, top + 74, 8.5f,
+            ShellUi.Fade(ShellUi.Muted, 0.9f), TextKit.Monospace);
+        TextKit.Draw(canvas, total, right - 16 - totalWidth, top + 74, 8.5f,
+            ShellUi.Fade(ShellUi.Muted, 0.9f), TextKit.Monospace);
+
+        var trackLeft = left + 16 + elapsedWidth + 7;
+        var trackRight = right - 16 - totalWidth - 7;
+        // The strip starts where the track does. It used to start at the card's
+        // text margin, which put 9px of it under the mute button's hit box — a
+        // press there began a seek instead of muting.
+        var strip = new SKRect(trackLeft, top + 69, right - 16, top + 91);
         _mediaTimelineRect = strip;
         // Capture the screen-space rect while the scale/rotation matrix is
         // live — the mouse handlers run between frames, when it is gone.
         _mediaTimelineRectScreen = ScreenRect(strip);
 
-        var ratio = _seekPreview is { } preview
-            ? preview
-            : (float)Math.Clamp(MediaPosition(media) / Math.Max(1, media.DurationSeconds), 0, 1);
-
-        FillRound(canvas, x, y, w, 2, 1, ShellUi.Hairline);
-        if (ratio > 0.01)
+        var trackY = top + 82;
+        FillRound(canvas, trackLeft, trackY, trackRight - trackLeft, 2, 1, ShellUi.Hairline);
+        if (ratio > 0.01f)
         {
-            FillRound(canvas, x, y, w * ratio, 2, 1, ShellUi.Fade(ShellUi.Accent, 0.85));
+            FillRound(canvas, trackLeft, trackY, (trackRight - trackLeft) * ratio, 2, 1,
+                ShellUi.Fade(ShellUi.Text, 0.94));
         }
         if (!canSeek) return;
 
-        var hovering = strip.Contains((float)_cursorX, (float)_cursorY);
+        var hovering = strip.Contains(new SKPoint((float)_cursorX, (float)_cursorY));
         if (hovering) AnyHoverButton = true;
         if (!hovering && _seekPreview is null) return;
 
-        var handleX = x + w * ratio;
-        ShellUi.FillCircle(canvas, handleX, y + 1, 4, ShellUi.Text);
-        var label = $"{FormatClock(ratio * media.DurationSeconds)} / {FormatClock(media.DurationSeconds)}";
-        var labelW = TextKit.Measure(label, 9.5f, TextKit.Monospace) + 18;
-        var labelX = Math.Clamp(handleX, x + labelW / 2 + 2, right - 12 - labelW / 2);
-        FillRound(canvas, labelX - labelW / 2, top + 46, labelW, 22, 11,
-            ShellUi.Card);
-        ShellUi.StrokeRound(canvas, labelX - labelW / 2, top + 46, labelW, 22, 11, 1f,
-            ShellUi.Fade(ShellUi.Stroke, 0.5));
-        TextKit.DrawCentered(canvas, label, labelX, top + 57, 9.5f, ShellUi.Text, TextKit.Monospace);
+        ShellUi.FillCircle(canvas, trackLeft + (trackRight - trackLeft) * ratio, trackY + 1, 4,
+            ShellUi.Text);
     }
 
-    /// <summary>System-volume row: a mute toggle button plus a draggable
-    /// slider (SMTC exposes no volume, so this is the system master volume —
-    /// the same device the keyboard volume keys drive). Ghosted and inert
-    /// when the CoreAudio endpoint is unavailable.</summary>
+    /// <summary>System-volume row: a mute toggle, a slider, and the level printed
+    /// at the row's end. SMTC exposes no volume, so this is the system master —
+    /// the same device the keyboard volume keys drive. The number is always
+    /// there: a slider whose value only appears while you hold it makes you hold
+    /// it to find out what it says.</summary>
     private void DrawVolumeRow(SKCanvas canvas, float left, float top, float right)
     {
-        var cy = top + 92;
+        var cy = top + 97;
         var muted = _mediaVolumeMuted;
         var available = _mediaVolumeAvailable;
-        var level = _volumePreview ?? _mediaVolumeLevel;
+        var level = Math.Clamp(_volumePreview ?? _mediaVolumeLevel, 0f, 1f);
 
         DrawIconButton(canvas, left + 16, cy, muted ? "\uE767" : "\uE74F",
             available ? VolumeMuteRequested : null);
 
-        var trackLeft = left + 38;
-        var trackRight = right - 16;
-        var trackW = trackRight - trackLeft;
-        var strip = new SKRect(trackLeft, top + 82, trackRight, top + 102);
+        var label = muted ? "Muted" : $"{Math.Round(level * 100)}%";
+        var labelWidth = TextKit.Measure(label, 9f, TextKit.Semibold);
+        TextKit.Draw(canvas, label, right - 16 - labelWidth, cy - 6, 9f,
+            muted ? ShellUi.Ok : ShellUi.Fade(ShellUi.Muted, 1), TextKit.Semibold);
+
+        var trackLeft = left + 34;
+        var trackRight = right - 16 - labelWidth - 8;
+        var trackW = Math.Max(8, trackRight - trackLeft);
+        var strip = new SKRect(trackLeft, top + 92, trackRight, top + 104);
         _mediaVolumeRect = strip;
         _mediaVolumeRectScreen = ScreenRect(strip);
 
-        FillRound(canvas, trackLeft, cy - 2, trackW, 4, 2,
-            available ? ShellUi.Hairline : ShellUi.Fade(ShellUi.Hairline, 0.45));
-        var fill = muted ? 0 : Math.Clamp(level, 0f, 1f);
+        FillRound(canvas, trackLeft, cy - 1.5f, trackW, 3, 1.5f,
+            available ? ShellUi.Hairline : ShellUi.Fade(ShellUi.Hairline, 0.45f));
+        var fill = muted ? 0 : level;
         if (fill > 0.01 && available)
         {
-            FillRound(canvas, trackLeft, cy - 2, trackW * fill, 4, 2, ShellUi.Fade(ShellUi.Accent, 0.9));
+            FillRound(canvas, trackLeft, cy - 1.5f, trackW * fill, 3, 1.5f,
+                ShellUi.Fade(ShellUi.Accent, 0.9));
         }
         if (!available) return;
 
-        var hovering = strip.Contains((float)_cursorX, (float)_cursorY);
+        var hovering = strip.Contains(new SKPoint((float)_cursorX, (float)_cursorY));
         if (hovering) AnyHoverButton = true;
         if (hovering || _volumePreview is not null)
         {
-            var handleX = trackLeft + trackW * Math.Clamp(level, 0f, 1f);
-            ShellUi.FillCircle(canvas, handleX, cy, 5, ShellUi.Text);
-            var label = muted ? "Muted" : $"{Math.Round(level * 100)}%";
-            TextKit.DrawCentered(canvas, label, handleX, cy - 9, 9.5f,
-                muted ? ShellUi.Ok : ShellUi.Text, TextKit.Semibold);
+            ShellUi.FillCircle(canvas, trackLeft + trackW * fill, cy, 4.5f, ShellUi.Text);
         }
     }
 
@@ -3419,10 +3911,23 @@ public sealed class IslandShell
 
     /// <summary>Control rects are stored in the card's local space (the scale
     /// wrapper remaps the cursor to match, so hover works); this maps a local
-    /// rect to window space for the mouse handlers. Must be called while the
-    /// transform matrix is live, i.e. during drawing.</summary>
-    private SKRect ScreenRect(SKRect local) =>
-        _buttonMap is { } map ? map.MapRect(local) : local;
+    /// rect into the window's DIP space for the mouse handlers. Must be called
+    /// while the transform matrix is live, i.e. during drawing.
+    ///
+    /// The canvas is scaled to physical pixels before anything is drawn (WPF's
+    /// SKElement renders at device resolution), so the base DPI factor has to
+    /// come back out. Without this, a control inside any transform — the pill,
+    /// or a Compact/Large card — is hit-tested at its pixel position and misses
+    /// the pointer by the display scale. At 100% this is multiplication by one.
+    /// </summary>
+    private SKRect ScreenRect(SKRect local)
+    {
+        if (_buttonMap is not { } map) return local;
+        var mapped = map.MapRect(local);
+        if (_dpiScale <= 0.001 || Math.Abs(_dpiScale - 1) < 0.001) return mapped;
+        var k = (float)(1 / _dpiScale);
+        return new SKRect(mapped.Left * k, mapped.Top * k, mapped.Right * k, mapped.Bottom * k);
+    }
 
     /// <summary>Draw one block of controls in its own frame. Everything painted
     /// inside is in that frame's coordinates, so the cursor is remapped into it
@@ -3439,8 +3944,11 @@ public sealed class IslandShell
         if (canvas.TotalMatrix.TryInvert(out var inverse))
         {
             // Always from the window-space pointer, never from _cursorX: a nested
-            // frame would otherwise invert a value that is already local.
-            var local = inverse.MapPoint(new SKPoint((float)_pointerX, (float)_pointerY));
+            // frame would otherwise invert a value that is already local. The
+            // matrix maps local → pixels, and the pointer is in DIPs, so scale
+            // it up first; otherwise hover is off by the display scale too.
+            var scale = (float)(_dpiScale > 0.001 ? _dpiScale : 1);
+            var local = inverse.MapPoint(new SKPoint((float)_pointerX * scale, (float)_pointerY * scale));
             _cursorX = local.X;
             _cursorY = local.Y;
         }
@@ -3796,8 +4304,7 @@ public sealed class IslandShell
     private void RegisterButton(SKRect bounds, Action? action)
     {
         if (action is null) return;
-        if (_buttonMap is { } map) bounds = map.MapRect(bounds);
-        _buttons.Add(new HitButton(bounds, action));
+        _buttons.Add(new HitButton(ScreenRect(bounds), action));
     }
 
     private static void FillRound(SKCanvas canvas, float x, float y, float w, float h, float r, Col color) =>

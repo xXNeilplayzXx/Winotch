@@ -61,19 +61,26 @@ Works on **Windows 10 (2004+)** and **Windows 11**.
 
 ### Widgets
 
-Open the expanded panel and manage cards with **+** (add), the arrows or drag (reorder), **⚙** (configure) and **✕** (remove).
+Add a card with **+** in the panel's header. Hover any card and its controls fade into that card's own header, in the place its quiet status line sits at rest: **↑ ↓** move it through the stack, **⚙** configures it, **✕** removes it — or drag the card itself to reorder.
 
-- **Now playing** — title, artist, album art, transport controls and a timeline via Windows SMTC. Toasts announce track changes ("now-playing toasts"). While music plays the pill becomes a compact now-playing chip — rounded album art, the track and the artist, and a hairline progress bar that advances with the track. Pause and the chip dims and shows a play mark for twenty seconds before the pill goes back to the clock, so a long-stopped track doesn't sit there forever, and a title too long for the chip scrolls instead of being cut off. Drag the timeline to seek (with a live time readout — shown when the media app allows seeking), and use the volume slider and mute button for system volume.
+- **Now playing** — title, artist, album art, transport controls and a timeline via Windows SMTC. Toasts announce track changes ("now-playing toasts"). While music plays the pill becomes a compact now-playing chip — rounded album art, the track and the artist, and a hairline progress bar that advances with the track. Pause and the chip dims and shows a play mark for twenty seconds before the pill goes back to the clock, so a long-stopped track doesn't sit there forever, and a title too long for the chip scrolls instead of being cut off. The elapsed time and the track's length print at the ends of the timeline, which you can drag to seek when the media app allows it; the volume row carries the mute button, a slider and its level. Both sliders show their handle only while you are using them, so the card stays quiet at rest.
 - **Rain alerts** — a chip on the pill when precipitation is about to start at your weather location (within 30 minutes), once per shower. Toggle in Settings → Alerts.
 - **Weather** — current conditions, feels-like, today's high/low and city from Open-Meteo (no API key needed). Set a city or let Windows decide.
 - **Focus timer** — work/break presets (15/5, 25/5, 50/10, 90/20) or your own custom minutes, with an optional auto-cycle that keeps alternating; a live countdown shows on the pill.
-- **Clipboard history** — your last 10 copies (text, files, images with thumbnails), kept only in memory — never written to disk. Copy again, or **Clear**.
+- **Clipboard history** — your last 10 copies (text, files, images with thumbnails), kept only in memory — never written to disk. Click an entry to copy it again, hover it for its copy and delete glyphs, or **Clear** the lot.
 - **App launcher** — a grid of shortcuts with each app's real icon; its ⚙ settings scan your installed apps so you can add them in one tap, alongside suggested entries (Chrome, Edge, VS Code, Spotify…).
-- **System stats** — live CPU, memory, battery and network rates.
-- **Notes** — a free-form scratchpad that persists.
-- **Clock** — time, date and your city.
+- **System stats** — live CPU, memory, battery and network rates, each proportion drawn as a hairline level beside the number.
+- **Notes** — a free-form scratchpad that persists; the whole card body opens the editor.
+- **Calendar** — the next meeting from Windows calendars or an imported `.ics` file, hung from an accent spine with its time, location and a live in-N-minutes status. The whole card body opens the source picker.
+- **Quick actions** — a grid of local shortcuts — Settings, Start focus, Toggle quiet, Notifications, Hide pill — each one a chip that runs it.
+- **Notification inbox** — everything Winotch has announced (track changes, focus completions and toasts), newest first; unread rows carry a dot, and clicking one marks it read.
+- **Clock** — the time as display type, with the date set small beneath it.
 
-Each card sizes itself independently — hit **⚙** on a card and pick **Compact / Standard / Large** for that widget only. The whole card content — text, icons and rows — scales with the size, so a Compact card is genuinely smaller and never clips, while a Large card fills its taller box.
+Each card sizes itself independently — hover a card, hit **⚙**, and pick **Compact / Standard / Large** for that widget only. The whole card body — text, icons and rows — scales with the size, so a Compact card is genuinely smaller and never clips, while a Large card fills its taller box.
+
+<p align="center">
+  <img src="tools/preview/classic-cards.jpg" alt="Winotch widget cards: notes, launcher, focus timer, clipboard, calendar, quick actions and inbox" width="900">
+</p>
 
 ### Calls & status light
 
@@ -134,7 +141,15 @@ Architecture inspiration: [DynamicWin](https://github.com/FlorianButz/DynamicWin
 
 Winotch itself is source-available under the [PolyForm Strict License 1.0.0](LICENSE). You're free to read it, build it, and use it for any noncommercial purpose — personal use, study, hobby projects, or at a charity, school, public research body, or government institution. You may not use it commercially, redistribute it, or publish modified or derived versions. It isn't OSI open source, so it isn't meant for package managers or the Microsoft Store.
 
-## Release notes (v5.2.2)
+## Release notes (v5.3.0)
+
+- **The cards are printed slips now:** each widget is a sheet of paper laid on the ink — a fill, a soft sheen across its top, and one edge that is bright where the light lands and gone by the bottom. The even 0.36 stroke that turned eleven cards into a grid of boxes is gone. Names are tracked small caps, and each card's quiet status — a note's length, a city, a session number — sits on the opposite margin.
+- **Controls live on the card you are on:** hover any card and **↑ ↓ ⚙ ✕** fade into that same right-hand slot, exactly where its status sits at rest. Only live controls are painted — an arrow with nowhere to go is left out rather than greyed — so the cluster is four, three or two glyphs and never shuffles. The add-widget menu now says *hover a card to manage*, because a hover-only control cannot advertise itself.
+- **Every Island card body was redrawn for the sheet:** the clock is display type with the date as a kicker underneath; system stats pour a hairline level to each proportion, with battery turning green while charging; the Island now-playing card pairs a 42px sleeve with one solid play disc, inline elapsed and length times, and a printed volume level; weather sets the temperature as the figure with the city moved into the header; notes fade the last visible line and hold a faint pencil; the calendar hangs its event from an accent spine; quick actions and chips are outlined on paper and fill under the pointer; clipboard rows wash on hover, copy from the text you point at, and keep their glyphs quiet until then; the inbox marks unread items with a dot as well as ink; focus sets the countdown as the figure with the phase opposite it.
+- **Fixes found on the way:** the transport no longer sits under the close button, and its three cells tile exactly so a press belongs to one button; the seek strip starts where the track does instead of beneath the mute button; a stale arrow flash can no longer pin the overlay at 60fps; notes and the calendar now register their whole card body, and clipboard rows the row they light up; and controls drawn inside the pill or a scaled card convert out of the canvas's DPI scale, so they sit under the pointer at 125% and 150% instead of a few pixels off.
+- **Housekeeping:** version is now 5.3.0. No settings migrate — the change is surface, layout and copy only.
+
+## Previous release notes (v5.2.2)
 
 - **Ink and paper, not neon:** the accent is a warm paper (`#E8DFCE`) on near-black ink (`#14120F`), and the light theme is the same paper stock with dark type. Colour now appears only where it means something — mic, camera, call, charging, low battery — instead of decorating switches, badges and sliders. The old electric cyan and the blue bloom under the pill are gone.
 - **The ten skins are washes, not rainbows:** Dusk, Tide, Haze, Rose, Slate, Sand, Sage, Plum, Ink and Moss, all at low strength. They tint the body without fighting the text; muted type was lifted until it clears 4.5:1 on the warmest tint.
