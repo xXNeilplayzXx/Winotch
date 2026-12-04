@@ -79,12 +79,33 @@ public partial class SettingsWindow : Window
                 : _panes.Keys.First(),
             remember: false);
         BuildFooterActions();
+        AnimateOpen();
         _settings.Changed += OnSettingsChanged;
         Closed += (_, _) => _settings.Changed -= OnSettingsChanged;
     }
 
-    /// <summary>Sticky footer actions: reset everything to defaults, or wipe
-    /// and restart fresh (item: applying / resetting / factory reset).</summary>
+    /// <summary>The sheet enters as one object rather than assembling itself in
+    /// front of the reader. It is decorative and happens once; reduced-motion
+    /// users get the final state immediately.</summary>
+    private void AnimateOpen()
+    {
+        if (!SystemParameters.ClientAreaAnimation) return;
+        var shift = new TranslateTransform(0, 8);
+        Sheet.Opacity = 0;
+        Sheet.RenderTransform = shift;
+        Loaded += (_, _) =>
+        {
+            var ease = new QuarticEase { EasingMode = EasingMode.EaseOut };
+            Sheet.BeginAnimation(UIElement.OpacityProperty,
+                new DoubleAnimation(1, TimeSpan.FromMilliseconds(180)) { EasingFunction = ease });
+            shift.BeginAnimation(TranslateTransform.YProperty,
+                new DoubleAnimation(0, TimeSpan.FromMilliseconds(220)) { EasingFunction = ease });
+        };
+    }
+
+    /// <summary>Sticky footer actions: reset everything to defaults, wipe and
+    /// restart fresh, or close the sheet. The primary weight belongs to Done:
+    /// it is the only action that ends the visit.</summary>
     private void BuildFooterActions()
     {
         var reset = DialogUi.Button("Reset to defaults");
@@ -101,6 +122,9 @@ public partial class SettingsWindow : Window
             RebuildSections();
         };
         var factory = DialogUi.Button("Factory reset…", danger: true);
+        factory.Margin = new Thickness(0, 0, 8, 0);
+        var done = DialogUi.Button("Done", primary: true);
+        done.Click += (_, _) => Close();
         factory.Click += (_, _) =>
         {
             if (MessageBox.Show(this,
@@ -113,6 +137,7 @@ public partial class SettingsWindow : Window
         };
         FooterActions.Children.Add(reset);
         FooterActions.Children.Add(factory);
+        FooterActions.Children.Add(done);
     }
 
     private void OnSettingsChanged(object? sender, WinotchSettings settings)
@@ -198,15 +223,10 @@ public partial class SettingsWindow : Window
     /// the theme; at rest there is nothing above, so nothing fades.</summary>
     private Color _scrollEdgeColor;
     private Brush? _scrollEdgeBrush;
+    private Brush? _scrollEdgeBottomBrush;
 
     private void UpdateScrollEdge()
     {
-        if (ContentScroll.VerticalOffset <= 0.5)
-        {
-            ScrollEdge.Visibility = Visibility.Collapsed;
-            return;
-        }
-
         var color = (FindResource("NotchPanel") as SolidColorBrush)?.Color ?? Colors.Transparent;
         if (_scrollEdgeBrush is null || color != _scrollEdgeColor)
         {
@@ -215,9 +235,19 @@ public partial class SettingsWindow : Window
             _scrollEdgeColor = color;
             _scrollEdgeBrush = new LinearGradientBrush(
                 color, Color.FromArgb(0, color.R, color.G, color.B), 90);
+            _scrollEdgeBottomBrush = new LinearGradientBrush(
+                Color.FromArgb(0, color.R, color.G, color.B), color, 90);
             ScrollEdge.Background = _scrollEdgeBrush;
+            ScrollEdgeBottom.Background = _scrollEdgeBottomBrush;
         }
-        ScrollEdge.Visibility = Visibility.Visible;
+
+        var scrolled = ContentScroll.VerticalOffset > 0.5;
+        ScrollEdge.Visibility = scrolled ? Visibility.Visible : Visibility.Collapsed;
+        // At the end of the page the fade would cover the last row it is
+        // pointing at, so it belongs only to a page with more below.
+        var atBottom = ContentScroll.ScrollableHeight <= 0.5 ||
+                       ContentScroll.VerticalOffset >= ContentScroll.ScrollableHeight - 0.5;
+        ScrollEdgeBottom.Visibility = atBottom ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private Border _opacityRow = null!;
@@ -649,8 +679,13 @@ public partial class SettingsWindow : Window
     /// open is persisted, so a reopened window looks the way it was left.</summary>
 
     private readonly Dictionary<string, FrameworkElement> _panes = new();
-    private readonly Dictionary<string, Border> _navItems = new();
+    private readonly Dictionary<string, NavEntry> _navItems = new();
     private string? _activeSection;
+    private int _sectionIndex;
+
+    /// <summary>The three parts of a rail row that change together when the
+    /// section is selected: the chrome, the printed index and the name.</summary>
+    private sealed record NavEntry(Border Root, TextBlock Number, TextBlock Label);
 
     private SmoothScroll? _smoothScroll;
 
@@ -696,40 +731,63 @@ public partial class SettingsWindow : Window
         _panes.Clear();
         _navItems.Clear();
         _activeSection = null;
+        _sectionIndex = 0;
     }
 
-    /// <summary>One section, as the reference sheet draws it: a name in the rail
-    /// and a pane on the right holding that section's heading, summary and rows.
-    /// Only the selected pane is visible, so the window reads as one screen at a
-    /// time instead of a long scroll of collapsed cards.</summary>
+    /// <summary>One section, as a printed manual draws it: a numbered entry in
+    /// the index and a page on the right. The page opens on a tracked kicker, a
+    /// display-size title and one line of description; the rows sit together in
+    /// one quietly bordered plate so proximity does the grouping.</summary>
     private void AddSection(string id, string title, string summary, params FrameworkElement[] rows)
     {
-        // A pane opens on a large title over one line of muted description —
-        // the display face, not the text face: the same family, drawn for
-        // heading sizes, is what keeps a short bold line from looking crude.
+        var index = ++_sectionIndex;
+        var ink = (Brush)FindResource("NotchText");
+        var muted = (Brush)FindResource("NotchMutedText");
+        var accent = (Brush)FindResource("NotchAccent");
+
+        var kicker = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 9) };
+        kicker.Children.Add(new Border
+        {
+            Width = 18, Height = 1, Background = accent,
+            VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 11, 0),
+        });
+        kicker.Children.Add(new TextBlock
+        {
+            Text = $"SECTION {index:00}",
+            FontSize = 9.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = muted,
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+
+        // The display face is the same family drawn for heading sizes. 28px
+        // gives the page a masthead instead of a dialog caption.
         var heading = new TextBlock
         {
             Text = title,
             FontFamily = (FontFamily)FindResource("NotchDisplayFont"),
-            FontSize = 22,
+            FontSize = 28,
             FontWeight = FontWeights.SemiBold,
-            Foreground = (Brush)FindResource("NotchText"),
+            Foreground = ink,
         };
         var subtitle = new TextBlock
         {
             Text = summary,
             FontSize = 12.5,
             LineHeight = 19,
-            Foreground = (Brush)FindResource("NotchMutedText"),
+            Foreground = muted,
             TextWrapping = TextWrapping.Wrap,
-            Margin = new Thickness(0, 5, 0, 16),
+            MaxWidth = 600,
+            Margin = new Thickness(0, 7, 0, 20),
         };
 
         var content = new StackPanel
         {
-            Margin = new Thickness(0, 0, 0, 10),
+            Margin = new Thickness(0, 0, 0, 8),
             Visibility = Visibility.Collapsed,
+            RenderTransform = new TranslateTransform(0, 0),
         };
+        content.Children.Add(kicker);
         content.Children.Add(heading);
         content.Children.Add(subtitle);
 
@@ -741,32 +799,23 @@ public partial class SettingsWindow : Window
                 rowStack.Children.Add(rows[i]);
                 if (i < rows.Length - 1)
                 {
-                    // Inset from both edges, so the group reads as one card with
-                    // internal seams rather than as a stack of separate cards.
                     rowStack.Children.Add(new Border
                     {
                         Height = 1,
                         Background = (Brush)FindResource("NotchHairline"),
-                        Margin = new Thickness(14, 0, 14, 0),
+                        Margin = new Thickness(18, 0, 18, 0),
                     });
                 }
             }
 
-            // One rounded panel holds the whole section. Grouping is what makes
-            // a settings list scannable: proximity says which rows belong
-            // together, so a section stops being a column of loose lines and
-            // becomes a single object with parts.
             content.Children.Add(new Border
             {
                 Background = (Brush)FindResource("NotchPanelRaised"),
-                // A hairline, not a frame: the fill is what separates the group
-                // from the pane, and the edge only keeps a white-on-white card
-                // from dissolving in the light theme.
                 BorderBrush = (Brush)FindResource("NotchHairline"),
                 BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(14),
-                Padding = new Thickness(4),
-                Margin = new Thickness(0, 0, 0, 16),
+                CornerRadius = new CornerRadius(16),
+                Padding = new Thickness(2),
+                Margin = new Thickness(0, 0, 0, 18),
                 Child = rowStack,
             });
         }
@@ -774,24 +823,50 @@ public partial class SettingsWindow : Window
         Rows.Children.Add(content);
         _panes[id] = content;
 
+        // The index is printed, not iconographic: a two-digit folio beside the
+        // name gives the rail the rhythm of a contents page and survives every
+        // theme without needing a second icon set.
+        var number = new TextBlock
+        {
+            Text = $"{index:00}",
+            FontFamily = (FontFamily)FindResource("NotchMonoFont"),
+            FontSize = 9.5,
+            Foreground = muted,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 10, 0),
+        };
         var label = new TextBlock
         {
             Text = title,
             FontSize = 13,
+            Foreground = ink,
             VerticalAlignment = VerticalAlignment.Center,
         };
-        // A full-height row, not a chunky button: the rail is a list you read
-        // down, and a taller target per section would turn it into a column of
-        // bars that competes with the pane.
+        var row = new Grid();
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(26) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        Grid.SetColumn(number, 0);
+        Grid.SetColumn(label, 1);
+        row.Children.Add(number);
+        row.Children.Add(label);
+
         var item = new Border
         {
-            CornerRadius = new CornerRadius(9),
-            Padding = new Thickness(12, 7, 12, 7),
-            Margin = new Thickness(0, 1, 0, 1),
+            CornerRadius = new CornerRadius(10),
+            Padding = new Thickness(10, 9, 10, 9),
+            Margin = new Thickness(0, 2, 0, 2),
             Background = Brushes.Transparent,
-            Child = label,
+            Child = row,
         };
         PressScale(item);
+        item.MouseEnter += (_, _) =>
+        {
+            if (_activeSection != id) item.Background = (Brush)FindResource("NotchPanelHover");
+        };
+        item.MouseLeave += (_, _) =>
+        {
+            if (_activeSection != id) item.Background = Brushes.Transparent;
+        };
         item.MouseLeftButtonUp += (_, _) =>
         {
             SelectSection(id, remember: true);
@@ -800,13 +875,13 @@ public partial class SettingsWindow : Window
             ContentScroll.ScrollToTop();
         };
         NavRail.Children.Add(item);
-        _navItems[id] = item;
+        _navItems[id] = new NavEntry(item, number, label);
     }
 
-    /// <summary>Swap the pane and move the ink. The active item inverts to the
-    /// theme's text colour with the panel colour for its type — a black pill with
-    /// light type in the light theme, the mirror of it in the dark — which is the
-    /// reference's bg-foreground / text-background pairing.</summary>
+    /// <summary>Swap the page and move the ink. The active entry inverts to the
+    /// theme's text colour with the panel colour for its type; the pane follows
+    /// with an 8px rise and a short fade, so the new page arrives from below
+    /// instead of snapping into place.</summary>
     private void SelectSection(string id, bool remember)
     {
         if (!_panes.ContainsKey(id)) return;
@@ -823,12 +898,32 @@ public partial class SettingsWindow : Window
         foreach (var pair in _navItems)
         {
             var active = pair.Key == id;
-            pair.Value.Background = active ? ink : Brushes.Transparent;
-            if (pair.Value.Child is TextBlock text)
-            {
-                text.Foreground = active ? paper : muted;
-                text.FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal;
-            }
+            var entry = pair.Value;
+            entry.Root.Background = active ? ink : Brushes.Transparent;
+            entry.Label.Foreground = active ? paper : ink;
+            entry.Label.FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal;
+            entry.Number.Foreground = active ? paper : muted;
+            entry.Number.Opacity = active ? 0.55 : 1;
+        }
+
+        var pane = _panes[id];
+        var shift = pane.RenderTransform as TranslateTransform;
+        pane.BeginAnimation(UIElement.OpacityProperty, null);
+        shift?.BeginAnimation(TranslateTransform.YProperty, null);
+        if (SystemParameters.ClientAreaAnimation && IsLoaded && shift is not null)
+        {
+            pane.Opacity = 0;
+            shift.Y = 8;
+            var ease = new QuarticEase { EasingMode = EasingMode.EaseOut };
+            pane.BeginAnimation(UIElement.OpacityProperty,
+                new DoubleAnimation(1, TimeSpan.FromMilliseconds(150)) { EasingFunction = ease });
+            shift.BeginAnimation(TranslateTransform.YProperty,
+                new DoubleAnimation(0, TimeSpan.FromMilliseconds(190)) { EasingFunction = ease });
+        }
+        else
+        {
+            pane.Opacity = 1;
+            if (shift is not null) shift.Y = 0;
         }
 
         // Building the window must never write settings, so only a real click
@@ -862,18 +957,16 @@ public partial class SettingsWindow : Window
     private string BrightnessSubtitle(bool enabled) =>
         BrightnessMirror.Describe(_brightnessSource?.Invoke() ?? BrightnessSource.None, enabled);
 
-    private Border MakeToggleRow(string label, string sub, bool initial, Action<bool> onChanged,
-        Action<TextBlock>? captureSubtitle = null)
+    /// <summary>The two type levels shared by every row: a 13.5px name over one
+    /// line of muted explanation. Keeping this in one place is what stops the
+    /// sections drifting into slightly different hierarchies.</summary>
+    private StackPanel SettingText(string label, string sub, Action<TextBlock>? captureSubtitle = null)
     {
-        var grid = new Grid();
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-        var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        var text = new StackPanel();
         text.Children.Add(new TextBlock
         {
             Text = label,
-            FontSize = 13,
+            FontSize = 13.5,
             FontWeight = FontWeights.SemiBold,
         });
         if (!string.IsNullOrEmpty(sub))
@@ -881,14 +974,28 @@ public partial class SettingsWindow : Window
             var subtitle = new TextBlock
             {
                 Text = sub,
-                FontSize = 11,
+                FontSize = 11.5,
+                LineHeight = 16,
                 TextWrapping = TextWrapping.Wrap,
                 Foreground = (Brush)FindResource("NotchMutedText"),
-                Margin = new Thickness(0, 1, 0, 0),
+                Margin = new Thickness(0, 2, 0, 0),
             };
             captureSubtitle?.Invoke(subtitle);
             text.Children.Add(subtitle);
         }
+        return text;
+    }
+
+    private Border MakeToggleRow(string label, string sub, bool initial, Action<bool> onChanged,
+        Action<TextBlock>? captureSubtitle = null)
+    {
+        var grid = new Grid();
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var text = SettingText(label, sub, captureSubtitle);
+        text.VerticalAlignment = VerticalAlignment.Center;
+        text.Margin = new Thickness(0, 0, 22, 0);
 
         var toggle = new CheckBox
         {
@@ -908,9 +1015,9 @@ public partial class SettingsWindow : Window
         return new Border
         {
             Child = grid,
-            Padding = new Thickness(10, 9, 8, 9),
-            Margin = new Thickness(0, 1, 0, 1),
-            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(16, 12, 14, 12),
+            Margin = new Thickness(2, 1, 2, 1),
+            CornerRadius = new CornerRadius(12),
             Style = RowHoverStyle,
         };
     }
@@ -925,7 +1032,7 @@ public partial class SettingsWindow : Window
     {
         // Compress the row instead of fading it. Dimming the whole element
         // dims its label too, which reads as "disabled" for as long as the
-        // button is held; 0.98 is enough movement to feel heard at list size.
+        // button is held. 3% is enough movement to feel heard at list size.
         var scale = new ScaleTransform(1, 1);
         element.RenderTransform = scale;
         element.RenderTransformOrigin = new Point(0.5, 0.5);
@@ -936,20 +1043,22 @@ public partial class SettingsWindow : Window
             // from full size instead of inheriting the easing mid-flight.
             scale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
             scale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
-            scale.ScaleX = 0.98;
-            scale.ScaleY = 0.98;
+            var amount = SystemParameters.ClientAreaAnimation ? 0.97 : 1.0;
+            scale.ScaleX = amount;
+            scale.ScaleY = amount;
         }
 
         // Press is instant (feedback has to land with the pointer); release is
-        // eased. 120ms is the short end of the 100–160ms press band — the row
-        // is small, so the distance is 2% and a longer curve reads as lag.
+        // eased. 140ms sits in the middle of the 100–160ms press band; with a
+        // 3% move, a shorter curve would read as a twitch rather than a spring.
         void Release()
         {
+            if (!SystemParameters.ClientAreaAnimation) return;
             var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
             scale.BeginAnimation(ScaleTransform.ScaleXProperty,
-                new DoubleAnimation(1, TimeSpan.FromMilliseconds(120)) { EasingFunction = ease });
+                new DoubleAnimation(1, TimeSpan.FromMilliseconds(140)) { EasingFunction = ease });
             scale.BeginAnimation(ScaleTransform.ScaleYProperty,
-                new DoubleAnimation(1, TimeSpan.FromMilliseconds(120)) { EasingFunction = ease });
+                new DoubleAnimation(1, TimeSpan.FromMilliseconds(140)) { EasingFunction = ease });
         }
 
         element.PreviewMouseLeftButtonDown += (_, _) => Press();
@@ -957,36 +1066,79 @@ public partial class SettingsWindow : Window
         element.MouseLeave += (_, _) => Release();
     }
 
+    /// <summary>A segmented control's tray: one inset well holding the chips,
+    /// so a row of options reads as one choice instead of a row of buttons. The
+    /// tray is only as wide as its chips, keeping the left edge aligned with the
+    /// row's text.</summary>
+    private Border SegmentedTrack(UIElement content) => new()
+    {
+        Background = (Brush)FindResource("NotchPanelHover"),
+        CornerRadius = new CornerRadius(11),
+        Padding = new Thickness(3),
+        Margin = new Thickness(16, 6, 16, 12),
+        HorizontalAlignment = HorizontalAlignment.Left,
+        Child = content,
+    };
+
+    /// <summary>A quiet hover for chips: the tray already carries the group's
+    /// fill, so the chip only needs a one-step lift under the pointer. Selected
+    /// chips keep the accent and are never repainted by a hover.</summary>
+    private static void HoverChip(Border chip, Func<bool> selected)
+    {
+        chip.MouseEnter += (_, _) =>
+        {
+            if (selected()) return;
+            chip.Background = (Brush)Application.Current.Resources["NotchStroke"];
+        };
+        chip.MouseLeave += (_, _) =>
+        {
+            if (!selected()) chip.Background = Brushes.Transparent;
+        };
+    }
+
     /// <summary>A setting with a label/sub header and a custom control below
     /// (chips, sliders, swatches).</summary>
     private Border MakeSettingRow(string label, string sub, FrameworkElement control)
     {
-        var header = new StackPanel { Margin = new Thickness(10, 9, 8, 2) };
-        header.Children.Add(new TextBlock
-        {
-            Text = label,
-            FontSize = 13,
-            FontWeight = FontWeights.SemiBold,
-        });
-        if (!string.IsNullOrEmpty(sub))
-        {
-            header.Children.Add(new TextBlock
-            {
-                Text = sub,
-                FontSize = 11,
-                Foreground = (Brush)FindResource("NotchMutedText"),
-                Margin = new Thickness(0, 1, 0, 0),
-                TextWrapping = TextWrapping.Wrap,
-            });
-        }
-
+        var header = SettingText(label, sub);
+        header.Margin = new Thickness(16, 13, 0, 2);
         var stack = new StackPanel { Children = { header, control } };
         return new Border
         {
             Child = stack,
-            Padding = new Thickness(0, 2, 0, 4),
-            Margin = new Thickness(0, 1, 0, 1),
-            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(0, 3, 0, 5),
+            Margin = new Thickness(2, 1, 2, 1),
+            CornerRadius = new CornerRadius(12),
+            Style = RowHoverStyle,
+        };
+    }
+
+    /// <summary>A compact row for a control that fits beside its label: the
+    /// label holds the left rail, the control sits at the right edge. Choice
+    /// groups use this so the Appearance page stays a page you scan rather than
+    /// a column of stacked sub-panels.</summary>
+    private Border MakeInlineRow(string label, string sub, FrameworkElement control,
+        VerticalAlignment controlAlignment = VerticalAlignment.Top)
+    {
+        var grid = new Grid { Margin = new Thickness(16, 12, 14, 12) };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.15, GridUnitType.Star) });
+
+        var text = SettingText(label, sub);
+        text.VerticalAlignment = VerticalAlignment.Top;
+        text.Margin = new Thickness(0, 0, 26, 0);
+        control.VerticalAlignment = controlAlignment;
+
+        Grid.SetColumn(text, 0);
+        Grid.SetColumn(control, 1);
+        grid.Children.Add(text);
+        grid.Children.Add(control);
+
+        return new Border
+        {
+            Child = grid,
+            Margin = new Thickness(2, 1, 2, 1),
+            CornerRadius = new CornerRadius(12),
             Style = RowHoverStyle,
         };
     }
@@ -1095,7 +1247,7 @@ public partial class SettingsWindow : Window
                 var selected = options[i].Item1 == mode;
                 chips[i].Background = selected
                     ? (Brush)FindResource("NotchAccent")
-                    : (Brush)FindResource("NotchPanelHover");
+                    : Brushes.Transparent;
                 chipLabels[i].Foreground = selected
                     ? (Brush)FindResource("NotchOnAccent")
                     : (Brush)FindResource("NotchText");
@@ -1106,19 +1258,22 @@ public partial class SettingsWindow : Window
             }
         }
 
-        var wrap = new WrapPanel { Margin = new Thickness(10, 4, 8, 4) };
+        var wrap = new WrapPanel();
+        var track = SegmentedTrack(wrap);
         foreach (var (value, labelText) in options)
         {
             var text = new TextBlock { Text = labelText, FontSize = 11.5, FontWeight = FontWeights.SemiBold };
             var chip = new Border
             {
                 CornerRadius = new CornerRadius(8),
-                Padding = new Thickness(11, 4, 11, 4),
-                Margin = new Thickness(0, 0, 6, 6),
+                Padding = new Thickness(10, 5, 10, 5),
+                Margin = new Thickness(2),
+                Background = Brushes.Transparent,
                 Cursor = Cursors.Hand,
                 Child = text,
             };
             PressScale(chip);
+            HoverChip(chip, () => mode == value);
             chip.MouseLeftButtonUp += (_, _) =>
             {
                 mode = value;
@@ -1137,7 +1292,7 @@ public partial class SettingsWindow : Window
             chipLabels.Add(text);
             wrap.Children.Add(chip);
         }
-        stack.Children.Add(wrap);
+        stack.Children.Add(track);
 
         mapCard = BuildDisplayMap(device,
             picked =>
@@ -1159,7 +1314,7 @@ public partial class SettingsWindow : Window
         var map = new Grid
         {
             Background = (Brush)Application.Current.Resources["NotchPanelHover"],
-            Margin = new Thickness(10, 0, 8, 8),
+            Margin = new Thickness(16, 2, 16, 12),
             Height = 140,
         };
         var hint = new TextBlock
@@ -1247,15 +1402,15 @@ public partial class SettingsWindow : Window
         {
             Minimum = 150, Maximum = 800, Value = draftWidth,
             IsSnapToTickEnabled = true, TickFrequency = 5,
+            IsMoveToPointEnabled = true,
             VerticalAlignment = VerticalAlignment.Center,
-            Foreground = (Brush)FindResource("NotchAccent"),
         };
         var heightSlider = new Slider
         {
             Minimum = 30, Maximum = 200, Value = draftHeight,
             IsSnapToTickEnabled = true, TickFrequency = 1,
+            IsMoveToPointEnabled = true,
             VerticalAlignment = VerticalAlignment.Center,
-            Foreground = (Brush)FindResource("NotchAccent"),
         };
         var widthValue = new TextBlock { FontSize = 11, FontFamily = new FontFamily("Consolas, Courier New"), Foreground = (Brush)FindResource("NotchMutedText"), MinWidth = 28, TextAlignment = TextAlignment.Right, Margin = new Thickness(10, 0, 2, 0) };
         var heightValue = new TextBlock { FontSize = 11, FontFamily = new FontFamily("Consolas, Courier New"), Foreground = (Brush)FindResource("NotchMutedText"), MinWidth = 28, TextAlignment = TextAlignment.Right, Margin = new Thickness(10, 0, 2, 0) };
@@ -1267,7 +1422,7 @@ public partial class SettingsWindow : Window
                 var selected = string.Equals(presetOptions[i].Item1, presetId, StringComparison.OrdinalIgnoreCase);
                 chips[i].Background = selected
                     ? (Brush)FindResource("NotchAccent")
-                    : (Brush)FindResource("NotchPanelHover");
+                    : Brushes.Transparent;
                 chipLabels[i].Foreground = selected
                     ? (Brush)FindResource("NotchOnAccent")
                     : (Brush)FindResource("NotchText");
@@ -1312,26 +1467,29 @@ public partial class SettingsWindow : Window
             PaintChips();
         }
 
-        var wrap = new WrapPanel { Margin = new Thickness(10, 4, 8, 4) };
+        var wrap = new WrapPanel();
+        var track = SegmentedTrack(wrap);
         foreach (var (id, label) in presetOptions)
         {
             var text = new TextBlock { Text = label, FontSize = 11.5, FontWeight = FontWeights.SemiBold };
             var chip = new Border
             {
                 CornerRadius = new CornerRadius(8),
-                Padding = new Thickness(11, 4, 11, 4),
-                Margin = new Thickness(0, 0, 6, 6),
+                Padding = new Thickness(10, 5, 10, 5),
+                Margin = new Thickness(2),
+                Background = Brushes.Transparent,
                 Cursor = Cursors.Hand,
                 Child = text,
             };
             PressScale(chip);
+            HoverChip(chip, () => string.Equals(id, presetId, StringComparison.OrdinalIgnoreCase));
             chip.MouseLeftButtonUp += (_, _) => ApplyPreset(id);
             chips.Add(chip);
             chipLabels.Add(text);
             wrap.Children.Add(chip);
         }
         PaintChips();
-        stack.Children.Add(wrap);
+        stack.Children.Add(track);
 
         widthSlider.ValueChanged += (_, e) =>
         {
@@ -1376,7 +1534,7 @@ public partial class SettingsWindow : Window
         {
             Orientation = Orientation.Horizontal,
             HorizontalAlignment = HorizontalAlignment.Right,
-            Margin = new Thickness(0, 2, 10, 8),
+            Margin = new Thickness(0, 2, 16, 12),
             Children = { reset, apply },
         };
         ((FrameworkElement)buttons.Children[0]).Margin = new Thickness(0, 0, 8, 0);
@@ -1392,23 +1550,43 @@ public partial class SettingsWindow : Window
 
     private Border MakeSliderRow(string label, string sub, Slider slider, TextBlock valueText)
     {
-        var grid = new Grid { Margin = new Thickness(10, 4, 8, 6) };
+        slider.Style = (Style)FindResource("NotchSlider");
+        slider.IsMoveToPointEnabled = true;
+        valueText.FontFamily = (FontFamily)FindResource("NotchMonoFont");
+        valueText.FontSize = 10.5;
+        valueText.Foreground = (Brush)FindResource("NotchText");
+        valueText.MinWidth = 24;
+        valueText.TextAlignment = TextAlignment.Center;
+        valueText.Margin = new Thickness(0);
+        var readout = new Border
+        {
+            Background = (Brush)FindResource("NotchPanelHover"),
+            CornerRadius = new CornerRadius(6),
+            Padding = new Thickness(7, 2, 7, 2),
+            Margin = new Thickness(12, 0, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = valueText,
+        };
+
+        var grid = new Grid { Margin = new Thickness(16, 8, 16, 10) };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         Grid.SetColumn(slider, 0);
-        Grid.SetColumn(valueText, 1);
+        Grid.SetColumn(readout, 1);
         grid.Children.Add(slider);
-        grid.Children.Add(valueText);
+        grid.Children.Add(readout);
         return MakeSettingRow(label, sub, grid);
     }
 
     private Border MakeButtonRow(string label, string sub, Action onClick)
     {
-        var button = DialogUi.Button(label, primary: true);
+        // A row is already a named action; a column of accent-filled buttons
+        // would make every setting compete for the same attention. The button
+        // stays quiet until the pointer arrives.
+        var button = DialogUi.Button(label);
         button.HorizontalAlignment = HorizontalAlignment.Right;
-        button.Margin = new Thickness(0, 6, 6, 8);
         button.Click += (_, _) => onClick();
-        return MakeSettingRow(label, sub, button);
+        return MakeInlineRow(label, sub, button, VerticalAlignment.Center);
     }
 
     private Border MakeTextBoxRow(string label, string sub, string initial, Action<string> onChanged)
@@ -1416,13 +1594,10 @@ public partial class SettingsWindow : Window
         var box = new TextBox
         {
             Text = initial,
-            FontSize = 12,
-            Margin = new Thickness(10, 4, 10, 8),
-            Padding = new Thickness(8, 5, 8, 5),
-            Background = (Brush)FindResource("NotchPanelHover"),
-            Foreground = (Brush)FindResource("NotchText"),
-            BorderBrush = (Brush)FindResource("NotchStroke"),
-            BorderThickness = new Thickness(1),
+            FontSize = 12.5,
+            Margin = new Thickness(16, 4, 16, 12),
+            MinHeight = 34,
+            VerticalContentAlignment = VerticalAlignment.Center,
         };
         box.KeyDown += (_, e) =>
         {
@@ -1457,7 +1632,8 @@ public partial class SettingsWindow : Window
     private Border MakeChoiceRow(string label, string sub, IReadOnlyList<(string Value, string Label)> options,
         string current, Action<string> onChanged, Func<string, Brush?>? swatch = null)
     {
-        var wrap = new WrapPanel { Margin = new Thickness(10, 4, 8, 8) };
+        var wrap = new WrapPanel();
+        var track = SegmentedTrack(wrap);
         var chips = new List<Border>();
         var labels = new List<TextBlock>();
 
@@ -1468,7 +1644,7 @@ public partial class SettingsWindow : Window
                 var selected = string.Equals(options[i].Value, current, StringComparison.OrdinalIgnoreCase);
                 chips[i].Background = selected
                     ? (Brush)FindResource("NotchAccent")
-                    : (Brush)FindResource("NotchPanelHover");
+                    : Brushes.Transparent;
                 labels[i].Foreground = selected
                     ? (Brush)FindResource("NotchOnAccent")
                     : (Brush)FindResource("NotchText");
@@ -1491,7 +1667,7 @@ public partial class SettingsWindow : Window
                     BorderBrush = (Brush)FindResource("NotchStroke"),
                     BorderThickness = new Thickness(1),
                     VerticalAlignment = VerticalAlignment.Center,
-                    Margin = new Thickness(0, 0, 6, 0),
+                    Margin = new Thickness(0, 0, 8, 0),
                 });
                 line.Children.Add(text);
                 content = line;
@@ -1499,12 +1675,14 @@ public partial class SettingsWindow : Window
             var chip = new Border
             {
                 CornerRadius = new CornerRadius(8),
-                Padding = new Thickness(11, 4, 11, 4),
-                Margin = new Thickness(0, 0, 6, 6),
+                Padding = new Thickness(10, 5, 10, 5),
+                Margin = new Thickness(2),
+                Background = Brushes.Transparent,
                 Cursor = Cursors.Hand,
                 Child = content,
             };
             PressScale(chip);
+            HoverChip(chip, () => string.Equals(value, current, StringComparison.OrdinalIgnoreCase));
             chip.MouseLeftButtonUp += (_, _) =>
             {
                 current = value;
@@ -1517,7 +1695,10 @@ public partial class SettingsWindow : Window
         }
         Paint();
 
-        return MakeSettingRow(label, sub, wrap);
+        track.Margin = new Thickness(0);
+        track.HorizontalAlignment = HorizontalAlignment.Right;
+        track.MaxWidth = 380;
+        return MakeInlineRow(label, sub, track);
     }
 
     /// <summary>Font picker: live-preview tiles for the curated faces, a
@@ -1528,7 +1709,7 @@ public partial class SettingsWindow : Window
     private Border MakeFontRow(AppearanceSettings appearance)
     {
         var stack = new StackPanel();
-        var wrap = new WrapPanel { Margin = new Thickness(10, 4, 8, 4) };
+        var wrap = new WrapPanel { Margin = new Thickness(16, 6, 16, 4) };
         var tiles = new List<Border>();
         var clockTexts = new List<TextBlock>();
         var nameTexts = new List<TextBlock>();
@@ -1548,6 +1729,7 @@ public partial class SettingsWindow : Window
                 nameTexts[i].Foreground = selected
                     ? (Brush)FindResource("NotchOnAccent")
                     : (Brush)FindResource("NotchMutedText");
+                nameTexts[i].Opacity = selected ? 0.62 : 1;
             }
         }
 
@@ -1569,7 +1751,7 @@ public partial class SettingsWindow : Window
                 FontSize = 9.5,
                 FontFamily = family,
                 HorizontalAlignment = HorizontalAlignment.Center,
-                Margin = new Thickness(0, 3, 0, 0),
+                Margin = new Thickness(0, 4, 0, 0),
             };
             var tile = new Border
             {
@@ -1614,7 +1796,9 @@ public partial class SettingsWindow : Window
 
         var picker = new ComboBox
         {
-            Margin = new Thickness(10, 0, 8, 4),
+            Width = 320,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            Margin = new Thickness(16, 4, 16, 8),
             FontSize = 12,
             Background = (Brush)FindResource("NotchPanelHover"),
             Foreground = (Brush)FindResource("NotchText"),
@@ -1650,7 +1834,7 @@ public partial class SettingsWindow : Window
         };
 
         var import = DialogUi.Button("Import font…");
-        import.Margin = new Thickness(10, 0, 8, 8);
+        import.Margin = new Thickness(16, 0, 16, 12);
         import.HorizontalAlignment = HorizontalAlignment.Left;
         import.Click += (_, _) =>
         {
@@ -1709,7 +1893,7 @@ public partial class SettingsWindow : Window
     /// <summary>Accent swatches + custom hex + follow-Windows toggle.</summary>
     private Border MakeAccentRow(string label, string sub, AppearanceSettings appearance)
     {
-        var wrap = new WrapPanel { Margin = new Thickness(10, 4, 8, 4) };
+        var wrap = new WrapPanel { MaxWidth = 360 };
         var swatches = new List<Border>();
 
         void RefreshAccentSelection()
@@ -1722,7 +1906,7 @@ public partial class SettingsWindow : Window
                                    ThemeService.ParseHex(currentSettings.AccentHex).ToHex(),
                                    StringComparison.OrdinalIgnoreCase);
                 swatches[i].BorderBrush = selected
-                    ? (Brush)FindResource("NotchAccent")
+                    ? (Brush)FindResource("NotchText")
                     : (Brush)FindResource("NotchStroke");
                 swatches[i].BorderThickness = new Thickness(selected ? 2 : 1);
             }
@@ -1731,16 +1915,26 @@ public partial class SettingsWindow : Window
         var hexBox = new TextBox
         {
             Text = appearance.AccentHex,
-            Width = 76,
-            FontFamily = new FontFamily("Consolas, Courier New"),
+            Width = 84,
+            FontFamily = (FontFamily)FindResource("NotchMonoFont"),
             FontSize = 11.5,
             VerticalContentAlignment = VerticalAlignment.Center,
-            Background = (Brush)FindResource("NotchPanelHover"),
+            Padding = new Thickness(8, 4, 8, 4),
+            Margin = new Thickness(0, 2, 6, 6),
+        };
+
+        // Follow Windows is a mode, not another swatch. Selecting a custom
+        // colour has to clear it without firing the unchecked handler, which
+        // would immediately overwrite the custom choice with Default.
+        var syncingFollow = false;
+        var follow = new CheckBox
+        {
+            Content = "Follow Windows accent",
+            IsChecked = appearance.Accent == AccentMode.FollowOs,
+            FontSize = 11.5,
             Foreground = (Brush)FindResource("NotchText"),
-            BorderBrush = (Brush)FindResource("NotchStroke"),
-            BorderThickness = new Thickness(1),
-            Padding = new Thickness(6, 3, 6, 3),
-            Margin = new Thickness(0, 0, 6, 6),
+            VerticalContentAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 4, 0, 0),
         };
 
         foreach (var hex in ThemeService.AccentSwatches)
@@ -1762,6 +1956,9 @@ public partial class SettingsWindow : Window
             {
                 hexBox.Text = hex;
                 appearance = appearance with { AccentHex = hex };
+                syncingFollow = true;
+                follow.IsChecked = false;
+                syncingFollow = false;
                 UpdateAppearance(x => x with { Accent = AccentMode.Custom, AccentHex = hex });
                 RefreshAccentSelection();
             };
@@ -1777,6 +1974,9 @@ public partial class SettingsWindow : Window
                 appearance = appearance with { AccentHex = parsed.ToHex() };
             }
             hexBox.Text = parsed.ToHex();
+            syncingFollow = true;
+            follow.IsChecked = false;
+            syncingFollow = false;
             UpdateAppearance(x => x with { Accent = AccentMode.Custom, AccentHex = parsed.ToHex() });
             RefreshAccentSelection();
         }
@@ -1784,39 +1984,34 @@ public partial class SettingsWindow : Window
         hexBox.LostFocus += (_, _) => ApplyHex();
         wrap.Children.Add(hexBox);
 
-        var follow = new CheckBox
-        {
-            Content = "Follow Windows accent",
-            IsChecked = appearance.Accent == AccentMode.FollowOs,
-            FontSize = 11.5,
-            Foreground = (Brush)FindResource("NotchText"),
-            VerticalContentAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, 3, 0, 6),
-        };
         follow.Checked += (_, _) =>
         {
+            if (syncingFollow) return;
             UpdateAppearance(x => x with { Accent = AccentMode.FollowOs });
             RefreshAccentSelection();
         };
         follow.Unchecked += (_, _) =>
         {
+            if (syncingFollow) return;
             UpdateAppearance(x => x with { Accent = AccentMode.Default });
             RefreshAccentSelection();
         };
-        wrap.Children.Add(follow);
 
         RefreshAccentSelection();
-        return MakeSettingRow(label, sub, wrap);
+        var control = new StackPanel
+        {
+            Children = { wrap, follow },
+            HorizontalAlignment = HorizontalAlignment.Right,
+        };
+        return MakeInlineRow(label, sub, control);
     }
 
-    /// <summary>A labeled slider with a live value readout.</summary>
+    /// <summary>A labeled slider with a live value readout. Both slider shapes
+    /// share the one presentation, so a width control and an opacity control
+    /// never drift into different dialects.</summary>
     private Border MakeSliderRow(string label, string sub, int min, int max, int current,
         Action<double> onChanged)
     {
-        var grid = new Grid { Margin = new Thickness(10, 4, 8, 6) };
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
         var slider = new Slider
         {
             Minimum = min,
@@ -1824,30 +2019,15 @@ public partial class SettingsWindow : Window
             Value = current,
             IsSnapToTickEnabled = true,
             TickFrequency = 1,
-            VerticalAlignment = VerticalAlignment.Center,
-            Foreground = (Brush)FindResource("NotchAccent"),
+            IsMoveToPointEnabled = true,
         };
-        var valueText = new TextBlock
-        {
-            Text = $"{current}",
-            FontSize = 11,
-            FontFamily = new FontFamily("Consolas, Courier New"),
-            Foreground = (Brush)FindResource("NotchMutedText"),
-            Margin = new Thickness(10, 0, 2, 0),
-            MinWidth = 28,
-            TextAlignment = TextAlignment.Right,
-        };
+        var valueText = new TextBlock { Text = $"{current}" };
         slider.ValueChanged += (_, e) =>
         {
             valueText.Text = $"{(int)e.NewValue}";
             onChanged(e.NewValue);
         };
-        Grid.SetColumn(slider, 0);
-        Grid.SetColumn(valueText, 1);
-        grid.Children.Add(slider);
-        grid.Children.Add(valueText);
-
-        return MakeSettingRow(label, sub, grid);
+        return MakeSliderRow(label, sub, slider, valueText);
     }
 
     /// <summary>A font picker entry: the persisted font id plus its label.</summary>

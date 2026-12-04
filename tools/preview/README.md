@@ -71,11 +71,14 @@ PY
 | Ten gradient stops | `GradientSkin.Stops`, `Models.cs` (ids: sunset…forest) |
 | Glass palette, rim, card framing | `GlossyGlass.cs` |
 | Settings rows and order | `SettingsWindow.xaml.cs` (`BuildSections`, Appearance) |
+| Settings scrollbar | `App.xaml` (`NotchVerticalScrollTemplate`, `NotchScrollBar`) — 16px target, 2px rail, 4→6px thumb |
+| Icon/label gaps | `IslandShell.cs` card cluster, clipboard, inbox, battery, system stats; `SettingsWindow.xaml(.cs)` marks, dots and chips |
 
-The settings sheet follows the real row order, but its controls are simplified:
-the app draws Theme and Gradient as chip groups, while the mock uses combos.
-Opacity and Blur are absent because Surface is Solid, matching the app's
-conditional visibility.
+The settings sheet follows the new numbered index and the real Appearance row
+order. Theme, Gradient, Surface and Layout are drawn as chip trays, matching the
+app's segmented controls. The page is clipped at the command bar to show the
+scroll fade; the app's viewport scrolls the same content. Opacity and Blur are
+absent because Surface is Solid, matching the app's conditional visibility.
 
 The preview depicts the island layout (`+12` panel, `+10` pill, 112px media
 card); the app's default is the notch layout. Its four cards are clock, system
@@ -84,10 +87,13 @@ visible. Card headers are drawn in their resting state: a tracked kicker and the
 card's status. In the app the management controls fade into that same right-hand
 slot on hover.
 
-This preview is the v5.3.0 surface. It also carries the fixes made while it was
-built: the notched rail mark, the capped glass rim and contact stroke, the card
-controls hovered into the header's right slot (`right-20`, `top+18`) with label
-ellipsis, the toast tile clipped around a drawn charger bolt, and the card
-hit-testing the redesign corrected — whole-card targets for notes and the
-calendar, tiled transport cells, a seek strip that starts after the times, and
-clipboard rows that copy from their text column.
+The island preview is the v5.3.0 surface, and the settings sheet documents the
+shipped field-manual redesign: the numbered index, the 28px section masthead,
+the segmented trays, and the custom vertical slider in the scroll gutter. It
+also carries the fixes made while it was built: the notched rail mark, the capped
+glass rim and contact stroke, the card controls hovered into the header's right
+slot (`right-22`, `top+18`, 30px centres) with label ellipsis, the toast tile
+clipped around a drawn charger bolt, and the card hit-testing the redesign
+corrected — whole-card targets for notes and the calendar, tiled transport
+cells, a seek strip that starts after the times, and clipboard rows that copy
+from their text column with 30px between copy and delete.

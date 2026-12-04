@@ -392,7 +392,7 @@ function drawGear(cx, cy, s, color) {
 // the right. In the app the management controls fade into the status slot on
 // hover, which is why the resting panel carries no permanent glyph band.
 function cardHeader(x, y, w, t, title, meta) {
-  label(title, x + 16, y + 18, 8.5, t.muted, { mono: true, letter: .55, maxW: w - 142 });
+  label(title, x + 16, y + 18, 8.5, t.muted, { mono: true, letter: .55, maxW: w - 150 });
   if (!meta) return;
   const text = fitText(meta, 104, 8.5, '400', true);
   const mw = measure(text, 8.5, '400', true) + .35 * Math.max(0, text.length - 1);
@@ -438,7 +438,7 @@ function cardHeaderControls(x, y, w, t, count = 4) {
   const cy = y + 18, right = x + w, s = 4.4;
   const glyphs = ['close', 'gear', 'down', 'up'].slice(0, count);
   glyphs.forEach((kind, i) => {
-    const cx = right - 20 - 28 * i;
+    const cx = right - 22 - 30 * i;
     ctx.strokeStyle = rgba(t.text, .82); ctx.lineWidth = 1.4; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
     if (kind === 'close') {
       ctx.beginPath(); ctx.moveTo(cx - s, cy - s); ctx.lineTo(cx + s, cy + s);
@@ -479,7 +479,7 @@ function drawMediaCard(x, y, w, h, t, glass, hover) {
   ctx.fillStyle = shine; ctx.fillRect(artX, artY, art, art);
   ctx.restore();
 
-  const tx = artX + art + 12;
+  const tx = artX + art + 14;
   label('Weightless', tx, y + 43.4, 12.5, t.text, { weight: '600', maxW: 198 });
   label('Marconi Union', tx, y + 58.6, 10, t.muted, { maxW: 198 });
 
@@ -512,7 +512,7 @@ function drawMediaCard(x, y, w, h, t, glass, hover) {
   const vw = measure(vol, 9, '600');
   drawSpeaker(x + 16, vy, rgba(t.text, .78));
   label(vol, right - 16, y + 99.6, 9, t.muted, { weight: '600', align: 'right' });
-  levelBar(x + 34, vy - 1.5, right - 16 - vw - 8 - (x + 34), 3, .64, t.hairline, 1, t.accent, .9);
+  levelBar(x + 34, vy - 1.5, right - 16 - vw - 10 - (x + 34), 3, .64, t.hairline, 1, t.accent, .9);
 }
 
 function drawWeatherCard(x, y, w, h, t, glass) {
@@ -645,14 +645,15 @@ function drawClipboardCard(x, y, w, h, t, glass) {
       fillRR(chipX, chipY, 24, 24, 7, t.cardHover);
       centerLabel(kind === 'text' ? 'T' : 'F', chipX + 12, chipY + 12, 11, t.muted, { weight: '600' });
     }
-    label(text, chipX + 34, rowY + 19.4, 11, rgba(t.text, .94), { maxW: w - 34 - 50 });
-    // Copy and delete stay quiet at rest; they are the only row actions.
+    label(text, chipX + 34, rowY + 19.4, 11, rgba(t.text, .94), { maxW: w - 101 });
+    // Copy and delete stay quiet at rest; the pair keeps 30px between glyph
+    // centres so a delete is never a slip of the copy target.
     ctx.strokeStyle = rgba(t.text, .5); ctx.lineWidth = 1.1;
-    ctx.strokeRect(x + w - 41, rowY + 11, 6, 7);
-    ctx.strokeRect(x + w - 38, rowY + 14, 6, 7);
+    ctx.strokeRect(x + w - 46, rowY + 11, 6, 7);
+    ctx.strokeRect(x + w - 43, rowY + 14, 6, 7);
     ctx.beginPath();
-    ctx.moveTo(x + w - 16, rowY + 12); ctx.lineTo(x + w - 9, rowY + 19);
-    ctx.moveTo(x + w - 9, rowY + 12); ctx.lineTo(x + w - 16, rowY + 19);
+    ctx.moveTo(x + w - 17, rowY + 12); ctx.lineTo(x + w - 9, rowY + 20);
+    ctx.moveTo(x + w - 9, rowY + 12); ctx.lineTo(x + w - 17, rowY + 20);
     ctx.stroke();
     if (i < rows.length - 1) fillRR(x + 16, rowY + 34, w - 32, 1, .5, rgba(t.hairline, .7));
   });
@@ -693,8 +694,8 @@ function drawInboxCard(x, y, w, h, t, glass) {
     const rowY = y + 68 + i * 42;
     ctx.beginPath(); ctx.arc(x + 17, rowY + 11, 2.6, 0, Math.PI * 2);
     ctx.fillStyle = read ? rgba(t.hairline, 1) : t.accent; ctx.fill();
-    label(title, x + 28, rowY + 11.4, 11.5, read ? t.muted : t.text, { weight: '600', maxW: w - 60 });
-    label(body, x + 28, rowY + 27.4, 9.5, rgba(t.muted, read ? .8 : 1), { maxW: w - 60 });
+    label(title, x + 31, rowY + 11.4, 11.5, read ? t.muted : t.text, { weight: '600', maxW: w - 64 });
+    label(body, x + 31, rowY + 27.4, 9.5, rgba(t.muted, read ? .8 : 1), { maxW: w - 64 });
     if (i < items.length - 1) fillRR(x + 16, rowY + 38, w - 32, 1, .5, rgba(t.hairline, .7));
   });
 }
@@ -758,7 +759,7 @@ function panelHeader(x, y, w, t) {
   label('WED, 3 DEC', x + 14, y + 30, 10.5, t.muted, { mono: true, letter: .4 });
   centerLabel('09:41', x + w / 2, y + 35, 21, t.text, { weight: '600', letter: -.5 });
   const cy = y + 35, right = x + w;
-  [['plus', right - 80], ['gear', right - 52], ['close', right - 24]].forEach(([kind, cx]) => {
+  [['plus', right - 86], ['gear', right - 56], ['close', right - 26]].forEach(([kind, cx]) => {
     const s = 4.4;
     ctx.strokeStyle = rgba(t.text, .78); ctx.lineWidth = 1.4; ctx.lineCap = 'round';
     ctx.beginPath();
@@ -930,28 +931,49 @@ function sceneSkins() {
 }
 
 /* ── settings mock ──────────────────────────────────────────────────────── */
-function segmented(x, y, w, options, selected, t) {
-  fillRR(x, y, w, 28, 9, t.light ? '#EFE8DA' : '#2B261F');
-  const seg = (w - 4) / options.length;
-  options.forEach((opt, i) => {
-    const sx = x + 2 + i * seg;
-    if (i === selected) {
-      fillRR(sx, y + 2, seg, 24, 7, t.accent);
-      centerLabel(opt, sx + seg / 2, y + 14.5, 10.5, t.light ? '#F7F3EA' : '#17130F', { weight: '600' });
-    } else {
-      centerLabel(opt, sx + seg / 2, y + 14.5, 10.5, t.muted);
-    }
+function chipTray(xRight, y, options, selected, t, opt = {}) {
+  const fs = opt.fs || 10.5, h = opt.h || 32, maxW = opt.maxW || 340;
+  const swatches = opt.swatches || null;
+  const widths = options.map((o, i) => {
+    // WPF chip: 10px padding each side, a 10px swatch and an 8px gap.
+    const dot = swatches ? 10 : 0;
+    return measure(o, fs, '600') + 20 + dot + (swatches ? 8 : 0);
   });
-}
-
-function toggle(x, y, on, t) {
-  fillRR(x, y, 44, 26, 13, on ? t.accent : (t.light ? '#E4DCCD' : '#3B342B'));
-  ctx.beginPath(); ctx.arc(x + (on ? 31 : 13), y + 13, 11, 0, Math.PI * 2);
-  ctx.fillStyle = on ? '#17130F' : t.muted; ctx.fill();
+  const rows = [];
+  let row = [], rowW = 0;
+  widths.forEach((w, i) => {
+    if (row.length && rowW + w > maxW) { rows.push(row); row = []; rowW = 0; }
+    row.push(i);
+    rowW += w + 2;
+  });
+  if (row.length) rows.push(row);
+  const totalW = Math.max(...rows.map(r => r.reduce((a, i) => a + widths[i] + 2, 0))) + 6;
+  const totalH = rows.length * (h + 2) + 4;
+  const x = xRight - totalW;
+  fillRR(x, y, totalW, totalH, 11, t.cardHover);
+  rows.forEach((r, ri) => {
+    let cx = x + 3;
+    r.forEach(i => {
+      const cw = widths[i], cy = y + 3 + ri * (h + 2), on = i === selected;
+      if (on) fillRR(cx + 1, cy, cw - 2, h - 2, 8, t.accent);
+      const fg = on ? (t.light ? '#F7F3EA' : '#17130F') : t.text;
+      if (swatches) {
+        const dotX = cx + 10, dotY = cy + (h - 10) / 2;
+        const g = ctx.createLinearGradient(dotX, dotY, dotX + 10, dotY + 10);
+        swatches[i].forEach(([rr, gg, bb], k) => g.addColorStop(k / (swatches[i].length - 1), `rgb(${rr},${gg},${bb})`));
+        ctx.beginPath(); ctx.arc(dotX + 5, dotY + 5, 5, 0, Math.PI * 2); ctx.fillStyle = g; ctx.fill();
+        label(options[i], cx + 28, cy + h / 2 + 3.5, fs, fg, { weight: '600' });
+      } else {
+        centerLabel(options[i], cx + cw / 2, cy + h / 2, fs, fg, { weight: '600' });
+      }
+      cx += cw + 2;
+    });
+  });
+  return totalH;
 }
 
 function sceneSettings() {
-  // a neutral room, not a wallpaper
+  // A neutral room, not a wallpaper.
   const bg = ctx.createRadialGradient(W * .5, H * .16, 40, W * .5, H * .6, H);
   bg.addColorStop(0, '#262320'); bg.addColorStop(1, '#0D0C0A');
   ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
@@ -960,26 +982,30 @@ function sceneSettings() {
   }
 
   const t = { ...DARK, panelTop: '#1B1814', panelBottom: '#141110' };
-  const x = 90, y = 10, w = 900, h = 660, r = 22;
+  const x = 60, y = 18, w = 960, h = 644, r = 24;
   ctx.save();
-  ctx.shadowColor = 'rgba(0,0,0,0.65)'; ctx.shadowBlur = 40; ctx.shadowOffsetY = 18;
+  ctx.shadowColor = 'rgba(0,0,0,0.70)'; ctx.shadowBlur = 44; ctx.shadowOffsetY = 18;
   fillRR(x, y, w, h, r, t.panelTop);
   ctx.restore();
   strokeRR(x, y, w, h, r, t.stroke, 1);
 
-  // rail
-  const railX = x + 14, railW = 212;
+  const railW = 240, railX = x + 16;
+  const px = x + railW + 30;
+  const cw = w - railW - 66;
+  const footerY = y + h - 64;
+
+  // ── rail ────────────────────────────────────────────────────────────────
   ctx.save();
   ctx.beginPath(); ctx.roundRect(x, y, railW, h, [r, 0, 0, r]); ctx.clip();
   ctx.fillStyle = t.panelTop; ctx.fillRect(x, y, railW, h);
   ctx.restore();
 
-  // mark: capsule with a notch cut into its top edge (even-odd), paper fill
+  // the mark: a capsule with a notch cut into its top edge, paper fill
   ctx.save();
   ctx.fillStyle = t.text;
   ctx.beginPath();
-  ctx.roundRect(railX + 8, y + 27, 20, 6, 3);
-  const nx = railX + 13.6, ny = y + 27, nw = 4.8, nd = 2.6;
+  ctx.roundRect(railX + 8, y + 31, 21, 6, 3);
+  const nx = railX + 13.8, ny = y + 31, nw = 5, nd = 2.7;
   ctx.moveTo(nx, ny);
   ctx.lineTo(nx, ny + nd - 1.2);
   ctx.quadraticCurveTo(nx, ny + nd, nx + 1.2, ny + nd);
@@ -989,110 +1015,169 @@ function sceneSettings() {
   ctx.closePath();
   ctx.fill('evenodd');
   ctx.restore();
-  label('Winotch', railX + 36, y + 39, 14, t.text, { weight: '600' });
+  label('Winotch', railX + 40, y + 41, 15, t.text, { weight: '600' });
+  label('SETTINGS', railX + 40, y + 59, 9.5, t.muted, { weight: '600', letter: .8 });
 
   const nav = ['Basics', 'Appearance', 'Display & startup', 'Pill', 'Calls & media', 'Alerts & quiet mode', 'Widgets'];
   nav.forEach((item, i) => {
-    const ny = y + 74 + i * 38;
+    const iy = y + 92 + i * 40;
+    const ix = x + 18, iw = railW - 36;
     if (i === 1) {
-      fillRR(railX + 4, ny, 180, 32, 9, t.cardHover);
-      label(item, railX + 14, ny + 21, 12.5, t.text, { weight: '600', maxW: 180 });
+      fillRR(ix, iy - 8, iw, 36, 10, t.text);
+      label(String(i + 1).padStart(2, '0'), ix + 10, iy + 14, 9.5, t.ink, { mono: true, alpha: .55 });
+      label(item, ix + 36, iy + 14, 13, t.ink, { weight: '600' });
     } else {
-      label(item, railX + 14, ny + 21, 12.5, t.muted, { maxW: 180 });
+      label(String(i + 1).padStart(2, '0'), ix + 10, iy + 14, 9.5, t.muted, { mono: true });
+      label(item, ix + 36, iy + 14, 13, t.text, { maxW: iw - 46 });
     }
   });
 
-  const badgeY = y + h - 50;
-  // The badge names the release this sheet documents; "preview" stays because
-  // the whole scene is a simulation, not a Windows capture.
-  fillRR(railX + 6, badgeY, 124, 26, 13, t.card);
-  strokeRR(railX + 6, badgeY, 124, 26, 13, t.stroke);
-  label('v5.3.0 · preview', railX + 16, badgeY + 17, 10, t.muted, { mono: true });
+  // build, at the foot of the index
+  ctx.beginPath(); ctx.arc(railX + 10, y + h - 26, 2.5, 0, Math.PI * 2);
+  ctx.fillStyle = t.ok; ctx.fill();
+  label('v5.3.0 · preview', railX + 22, y + h - 22, 10, t.muted, { mono: true });
 
-  // divider
+  // the hairline between index and page
   ctx.fillStyle = t.stroke; ctx.fillRect(x + railW, y, 1, h);
 
-  // pane
-  const px = x + railW + 28;
-  label('Appearance', px, y + 48, 22, t.text, { weight: '600', letter: -.3 });
-  label('Theme, accent, font, surface, glass and layout', px, y + 70, 11, t.muted);
+  // ── page, clipped above the command bar ──────────────────────────────────
+  ctx.save();
+  ctx.beginPath(); ctx.rect(px - 2, y + 20, cw + 4, footerY - y - 20); ctx.clip();
 
-  const cw = w - railW - 52;
-  const cy0 = y + 90;
-  fillRR(px, cy0, cw, 196, 14, t.card);
-  strokeRR(px, cy0, cw, 196, 14, t.stroke);
-  const row1 = (i) => cy0 + 18 + i * 60;
+  // tracked kicker, display title, one line of description
+  ctx.fillStyle = t.accent; ctx.fillRect(px, y + 36, 18, 1);
+  label('SECTION 02', px + 29, y + 40, 9.5, t.muted, { weight: '600', letter: .8 });
+  label('Appearance', px, y + 76, 28, t.text, { weight: '600', letter: -.6 });
+  label('Theme, accent, font, surface, glass and layout', px, y + 98, 12.5, t.muted);
+
+  const cardY = y + 118;
+  const cardH = 560;
+  fillRR(px, cardY, cw, cardH, 16, t.card);
+  strokeRR(px, cardY, cw, cardH, 16, t.hairline);
+  const right = px + cw - 16;
   const divider = (ry) => {
-    ctx.fillStyle = rgba(t.stroke, .5);
-    ctx.fillRect(px + 16, ry, cw - 32, 1);
-  };
-  const combo = (text, ry) => {
-    fillRR(px + cw - 226, ry - 10, 210, 28, 9, t.cardHover);
-    label(text, px + cw - 214, ry + 8, 11.5, t.text, { weight: '500', maxW: 170 });
-    label('›', px + cw - 26, ry + 9, 16, t.muted, { align: 'center' });
+    ctx.fillStyle = t.hairline;
+    ctx.fillRect(px + 18, ry, cw - 36, 1);
   };
 
-  label('Theme', px + 16, row1(0) + 2, 12.5, t.text, { weight: '500' });
-  label('System, a colour, or your wallpaper', px + 16, row1(0) + 18, 10.5, t.muted);
-  combo('Dark', row1(0));
+  // Theme — a segmented tray, right aligned with the row's label
+  let ry = cardY + 8;
+  label('Theme', px + 16, ry + 28, 13.5, t.text, { weight: '600' });
+  label('System, a colour, or your wallpaper', px + 16, ry + 46, 11.5, t.muted);
+  chipTray(right, ry + 14, ['Dark', 'Light', 'System', 'Colour', 'Background'], 0, t, { maxW: 340 });
+  divider(ry + 66);
 
-  label('Accent', px + 16, row1(1) + 2, 12.5, t.text, { weight: '500' });
-  label('Preset, custom, or Windows', px + 16, row1(1) + 18, 10.5, t.muted);
+  // Accent — swatches, a hex field, then the Windows follow toggle
+  ry += 66;
+  label('Accent', px + 16, ry + 28, 13.5, t.text, { weight: '600' });
+  label('Preset, custom, or Windows', px + 16, ry + 46, 11.5, t.muted);
   const swatches = ['#E8DFCE', '#C08563', '#8FA98C', '#8FA6BE', '#A392B0', '#8E8B84', '#7FA0C8'];
+  const accentW = 7 * 28 + 90;
+  const ax = right - accentW;
   swatches.forEach((hex, i) => {
-    const sx = px + cw - 216 + i * 30, sy = row1(1) + 4;
-    ctx.beginPath(); ctx.arc(sx, sy, 10, 0, Math.PI * 2); ctx.fillStyle = hex; ctx.fill();
+    const sx = ax + 11 + i * 28, sy = ry + 25;
+    ctx.beginPath(); ctx.arc(sx, sy, 11, 0, Math.PI * 2); ctx.fillStyle = hex; ctx.fill();
     if (i === 0) {
-      ctx.beginPath(); ctx.arc(sx, sy, 12.6, 0, Math.PI * 2);
-      ctx.strokeStyle = rgba(t.muted, .9); ctx.lineWidth = 1.2; ctx.stroke();
+      ctx.beginPath(); ctx.arc(sx, sy, 13.4, 0, Math.PI * 2);
+      ctx.strokeStyle = t.text; ctx.lineWidth = 1.6; ctx.stroke();
     }
   });
+  fillRR(right - 84, ry + 12, 84, 26, 7, t.cardHover);
+  label('#E8DFCE', right - 74, ry + 29, 10, t.text, { mono: true });
+  // unchecked follow box
+  strokeRR(ax, ry + 50, 15, 15, 4, t.stroke, 1);
+  label('Follow Windows accent', ax + 25, ry + 62, 11.5, t.muted);
+  divider(ry + 80);
 
-  label('Font', px + 16, row1(2) + 2, 12.5, t.text, { weight: '500' });
-  label('Aptos, or a Windows face', px + 16, row1(2) + 18, 10.5, t.muted);
-  combo('Aptos', row1(2));
-  [48, 108].forEach((dy) => divider(cy0 + dy));
+  // Font — live tiles, then the installed-font picker
+  ry += 80;
+  label('Font', px + 16, ry + 28, 13.5, t.text, { weight: '600' });
+  label('Click a tile, pick an installed font, or import a .ttf / .otf', px + 16, ry + 46, 11.5, t.muted);
+  const faces = [['09:41', 'Aptos', '600', UI], ['09:41', 'Segoe UI Variable', '500', UI], ['09:41', 'Segoe UI', '400', 'Helvetica Neue'], ['09:41', 'Bahnschrift', '400', MONO]];
+  faces.forEach(([clock, name, weight, family], i) => {
+    const tx = px + 16 + i * 94, ty = ry + 58;
+    const on = i === 0;
+    fillRR(tx, ty, 88, 60, 10, on ? t.accent : t.cardHover);
+    ctx.save();
+    ctx.font = `${weight} 19px ${family}`;
+    ctx.fillStyle = on ? (t.light ? '#F7F3EA' : '#17130F') : t.text;
+    ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
+    ctx.fillText(clock, tx + 44, ty + 32);
+    ctx.font = `400 9.5px ${family}`;
+    ctx.fillStyle = on ? (t.light ? 'rgba(247,243,234,.72)' : 'rgba(23,19,15,.62)') : t.muted;
+    // The preview font list is representative; Windows renders the real family.
+    label(name, tx + 44, ty + 48, 8.5, on ? (t.light ? '#F7F3EA' : '#17130F') : t.muted,
+      { align: 'center', maxW: 80, alpha: on ? .62 : 1 });
+    ctx.restore();
+  });
+  fillRR(px + 16, ry + 126, 300, 30, 8, t.cardHover);
+  label('Aptos', px + 28, ry + 145, 11.5, t.text, { weight: '500' });
+  label('⌄', px + 300, ry + 145, 13, t.muted, { align: 'center' });
+  divider(ry + 168);
 
-  const cy = cy0 + 206;
-  fillRR(px, cy, cw, 256, 14, t.card);
-  strokeRR(px, cy, cw, 256, 14, t.stroke);
-  const row2 = (i) => cy + 18 + i * 60;
+  // Gradient — the full skin set as swatch chips; it may wrap, which is fine
+  ry += 168;
+  label('Gradient', px + 16, ry + 28, 13.5, t.text, { weight: '600' });
+  label('A background skin over the ink', px + 16, ry + 46, 11.5, t.muted);
+  chipTray(right, ry + 12, SKINS.map(s => s[0]), 0, t, { swatches: SKINS.map(s => s[1]), maxW: 360 });
+  divider(ry + 126);
 
-  label('Gradient', px + 16, row2(0) + 2, 12.5, t.text, { weight: '500' });
-  label('A background skin over the ink', px + 16, row2(0) + 18, 10.5, t.muted);
-  fillRR(px + cw - 226, row2(0) - 4, 36, 20, 6, DARK.ink);
-  const cg = ctx.createLinearGradient(px + cw - 226, row2(0) - 4, px + cw - 190, row2(0) + 16);
-  SKINS[0][1].forEach(([rr, gg, bb, a], k) => cg.addColorStop(k / 2, `rgba(${rr},${gg},${bb},${a})`));
-  fillRR(px + cw - 226, row2(0) - 4, 36, 20, 6, cg);
-  strokeRR(px + cw - 226, row2(0) - 4, 36, 20, 6, rgba(t.text, .18));
-  label('Dusk', px + cw - 180, row2(0) + 12, 12, t.text, { weight: '500' });
-  label('›', px + cw - 22, row2(0) + 12, 16, t.muted, { align: 'center' });
+  // Surface / Layout / Glossy — the lower half of the page
+  ry += 126;
+  label('Surface', px + 16, ry + 28, 13.5, t.text, { weight: '600' });
+  label('Solid is opaque; Glass and Acrylic blur', px + 16, ry + 46, 11.5, t.muted);
+  chipTray(right, ry + 14, ['Glass', 'Acrylic', 'Solid'], 2, t, { maxW: 260 });
+  divider(ry + 64);
 
-  label('Surface', px + 16, row2(1) + 2, 12.5, t.text, { weight: '500' });
-  label('Solid is opaque; Glass and Acrylic blur', px + 16, row2(1) + 18, 10.5, t.muted);
-  segmented(px + cw - 226, row2(1) - 10, 210, ['Glass', 'Acrylic', 'Solid'], 2, t);
+  ry += 64;
+  label('Layout', px + 16, ry + 28, 13.5, t.text, { weight: '600' });
+  label('Classic is ink and paper; Glance is glass', px + 16, ry + 46, 11.5, t.muted);
+  chipTray(right, ry + 14, ['Classic', 'Glance'], 0, t, { maxW: 260 });
+  divider(ry + 64);
 
-  label('Layout', px + 16, row2(2) + 2, 12.5, t.text, { weight: '500' });
-  label('Classic is ink and paper; Glance is glass', px + 16, row2(2) + 18, 10.5, t.muted);
-  segmented(px + cw - 226, row2(2) - 10, 210, ['Classic', 'Glance'], 0, t);
+  ry += 64;
+  label('Glossy glass', px + 16, ry + 28, 13.5, t.text, { weight: '600' });
+  label('Milled capsule, specular rim, framed cards', px + 16, ry + 46, 11.5, t.muted);
+  const swx = right - 46, swy = ry + 16;
+  fillRR(swx, swy, 46, 28, 14, t.cardHover);
+  strokeRR(swx, swy, 46, 28, 14, t.stroke, 1);
+  ctx.beginPath(); ctx.arc(swx + 14, swy + 14, 11, 0, Math.PI * 2); ctx.fillStyle = t.muted; ctx.fill();
 
-  label('Glossy glass', px + 16, row2(3) + 2, 12.5, t.text, { weight: '500' });
-  label('Milled capsule, specular rim, framed cards', px + 16, row2(3) + 18, 10.5, t.muted);
-  toggle(px + cw - 60, row2(3) - 10, false, t);
-  [48, 108, 168].forEach((dy) => divider(cy + dy));
+  ctx.restore();
 
-  // footer
-  const fy = y + h - 84;
-  fillRR(px, fy, cw, 66, 14, t.card);
-  strokeRR(px, fy, cw, 66, 14, t.stroke);
-  drawGear(px + 26, fy + 24, 7, t.accent);
-  label('Settings apply live', px + 42, fy + 22, 11, t.text, { weight: '600' });
-  label('%LOCALAPPDATA%\\Winotch\\settings.json', px + 42, fy + 38, 10, t.muted, { mono: true, alpha: .8, maxW: 340 });
-  fillRR(px + cw - 226, fy + 34, 96, 26, 8, t.cardHover);
-  centerLabel('Factory reset', px + cw - 178, fy + 47.5, 10.5, t.muted);
-  fillRR(px + cw - 120, fy + 34, 104, 26, 8, t.accent);
-  centerLabel('Done', px + cw - 68, fy + 47.5, 11, '#17130F', { weight: '600' });
+  // the page dissolves into the command bar when more rows live below
+  const fade = ctx.createLinearGradient(0, footerY - 54, 0, footerY);
+  fade.addColorStop(0, rgba(t.panelTop, 0)); fade.addColorStop(1, t.panelTop);
+  ctx.fillStyle = fade; ctx.fillRect(px - 2, footerY - 54, cw + 4, 54);
 
+  // custom vertical slider in the gutter the ScrollViewer reserves: a 2px
+  // hairline rail under a 6px thumb, with no system arrows or bevel
+  fillRR(x + w - 34, y + 120, 2, footerY - y - 132, 1, rgba(t.hairline, 1));
+  fillRR(x + w - 36, y + 150, 6, 220, 3, rgba(t.muted, .42));
+
+  // ── command bar ──────────────────────────────────────────────────────────
+  ctx.fillStyle = t.hairline; ctx.fillRect(x + railW + 1, footerY, w - railW - 1, 1);
+  ctx.beginPath(); ctx.arc(px + 3, footerY + 24, 3, 0, Math.PI * 2);
+  ctx.fillStyle = t.ok; ctx.fill();
+  label('Changes apply live', px + 16, footerY + 28, 11.5, t.text, { weight: '600' });
+  label('Saved on this PC · size sliders stage until Apply', px + 16, footerY + 44, 10.5, t.muted, { maxW: 330 });
+
+  const actions = [
+    ['Reset to defaults', 118, false, false],
+    ['Factory reset…', 104, false, true],
+    ['Done', 62, true, false],
+  ];
+  let bx = x + w - 26;
+  for (let i = actions.length - 1; i >= 0; i--) {
+    const [text, bw, primary, danger] = actions[i];
+    bx -= bw;
+    fillRR(bx, footerY + 17, bw, 30, 8, primary ? t.accent : t.cardHover);
+    if (!primary) strokeRR(bx, footerY + 17, bw, 30, 8, t.stroke, 1);
+    centerLabel(text, bx + bw / 2, footerY + 32, 10.5, primary ? '#17130F' : danger ? t.danger : t.text, {
+      weight: primary ? '600' : '400',
+    });
+    bx -= 8;
+  }
 }
 
 /* ── boot ───────────────────────────────────────────────────────────────── */

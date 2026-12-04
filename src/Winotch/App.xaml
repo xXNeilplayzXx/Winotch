@@ -24,6 +24,9 @@
              optical size for display text — the same family drawn for large
              sizes — so a 22px title is not a blown-up 13px label. -->
         <FontFamily x:Key="NotchDisplayFont">Segoe UI Variable Display, Segoe UI</FontFamily>
+        <!-- Figures and section numbers. Monospace is reserved for data, not
+             prose, so it reads as a printed index instead of a console. -->
+        <FontFamily x:Key="NotchMonoFont">Cascadia Mono, Consolas, Courier New</FontFamily>
         <!-- Icon face, replaced at startup with the best one this machine
              actually has (see IconFontWpf): a machine where the family cannot be
              matched by name still gets its glyphs, and one with none of them is
@@ -55,9 +58,16 @@
                     <ControlTemplate TargetType="Button">
                         <Border x:Name="Chrome"
                                 Background="{TemplateBinding Background}"
-                                CornerRadius="8"
-                                Padding="{TemplateBinding Padding}">
-                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="9"
+                                Padding="{TemplateBinding Padding}"
+                                RenderTransformOrigin="0.5,0.5">
+                            <Border.RenderTransform>
+                                <ScaleTransform x:Name="Press" ScaleX="1" ScaleY="1" />
+                            </Border.RenderTransform>
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"
+                                              TextElement.Foreground="{TemplateBinding Foreground}" />
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
@@ -66,15 +76,46 @@
                             <!-- A compression of the whole control, not a
                                  dimming of its label: opacity makes the type
                                  look disabled for as long as the mouse is
-                                 down. The hit area stays put. -->
+                                 down. The press lands fast; the release is
+                                 eased so it reads as the surface springing
+                                 back, not as a jump cut. -->
                             <Trigger Property="IsPressed" Value="True">
                                 <Setter TargetName="Chrome" Property="Opacity" Value="1" />
-                                <Setter TargetName="Chrome" Property="RenderTransformOrigin" Value="0.5,0.5" />
-                                <Setter TargetName="Chrome" Property="RenderTransform">
-                                    <Setter.Value>
-                                        <ScaleTransform ScaleX="0.97" ScaleY="0.97" />
-                                    </Setter.Value>
-                                </Setter>
+                                <Trigger.EnterActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="Press"
+                                                             Storyboard.TargetProperty="ScaleX"
+                                                             To="0.97" Duration="0:0:0.09" />
+                                            <DoubleAnimation Storyboard.TargetName="Press"
+                                                             Storyboard.TargetProperty="ScaleY"
+                                                             To="0.97" Duration="0:0:0.09" />
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.EnterActions>
+                                <Trigger.ExitActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="Press"
+                                                             Storyboard.TargetProperty="ScaleX"
+                                                             To="1" Duration="0:0:0.15">
+                                                <DoubleAnimation.EasingFunction>
+                                                    <CubicEase EasingMode="EaseOut" />
+                                                </DoubleAnimation.EasingFunction>
+                                            </DoubleAnimation>
+                                            <DoubleAnimation Storyboard.TargetName="Press"
+                                                             Storyboard.TargetProperty="ScaleY"
+                                                             To="1" Duration="0:0:0.15">
+                                                <DoubleAnimation.EasingFunction>
+                                                    <CubicEase EasingMode="EaseOut" />
+                                                </DoubleAnimation.EasingFunction>
+                                            </DoubleAnimation>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.ExitActions>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Chrome" Property="Opacity" Value="0.45" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -82,48 +123,103 @@
             </Setter>
         </Style>
 
-        <Style x:Key="AccentButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
-            <Setter Property="Background" Value="{DynamicResource NotchAccent}" />
-            <Setter Property="Foreground" Value="{DynamicResource NotchOnAccent}" />
-        </Style>
-
-        <!-- Micro-labels in the UI face, not a monospace. Monospace outside a
-             code block is what made the old settings sheet read as a console. -->
-        <Style x:Key="RowLabelText" TargetType="TextBlock">
-            <Setter Property="FontSize" Value="10.5" />
-            <Setter Property="Foreground" Value="{DynamicResource NotchMutedText}" />
+        <!-- Text fields, including the ones built into dialogs: a quiet inset
+             well with a hairline that warms to the accent on focus. The stock
+             template brings the system bevel and a white caret into a sheet
+             made of ink. -->
+        <Style TargetType="TextBox">
             <Setter Property="FontFamily" Value="{DynamicResource NotchUiFont}" />
-        </Style>
-
-        <Style x:Key="SectionLabelText" TargetType="TextBlock">
-            <Setter Property="FontSize" Value="10.5" />
-            <Setter Property="Foreground" Value="{DynamicResource NotchMutedText}" />
-            <Setter Property="FontFamily" Value="{DynamicResource NotchUiFont}" />
-            <Setter Property="FontWeight" Value="SemiBold" />
-        </Style>
-
-        <!-- Settings section header: the whole row is the toggle, so hover and
-             the open state are the affordance (no separate disclosure button).
-             The inset rounded chrome keeps the highlight off the card's corners. -->
-        <Style x:Key="SectionHeaderToggle" TargetType="ToggleButton">
-            <Setter Property="Cursor" Value="Hand" />
-            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="FontSize" Value="12.5" />
+            <Setter Property="Foreground" Value="{DynamicResource NotchText}" />
+            <Setter Property="Background" Value="{DynamicResource NotchPanelHover}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource NotchStroke}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Padding" Value="9,6" />
+            <Setter Property="CaretBrush" Value="{DynamicResource NotchText}" />
+            <Setter Property="SelectionBrush" Value="{DynamicResource NotchAccent}" />
             <Setter Property="Template">
                 <Setter.Value>
-                    <ControlTemplate TargetType="ToggleButton">
-                        <Border x:Name="Chrome" Background="Transparent" CornerRadius="9"
-                                Padding="9,6" Margin="3">
-                            <ContentPresenter VerticalAlignment="Center" />
+                    <ControlTemplate TargetType="TextBox">
+                        <Border x:Name="Chrome"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="8">
+                            <ScrollViewer x:Name="PART_ContentHost" Focusable="False"
+                                          Margin="{TemplateBinding Padding}"
+                                          VerticalScrollBarVisibility="{TemplateBinding VerticalScrollBarVisibility}"
+                                          HorizontalScrollBarVisibility="{TemplateBinding HorizontalScrollBarVisibility}" />
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Chrome" Property="Background"
-                                        Value="{DynamicResource NotchPanelHover}" />
+                                <Setter TargetName="Chrome" Property="BorderBrush"
+                                        Value="{DynamicResource NotchMutedText}" />
                             </Trigger>
-                            <Trigger Property="IsChecked" Value="True">
-                                <Setter TargetName="Chrome" Property="Background"
-                                        Value="{DynamicResource NotchPanelHover}" />
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Chrome" Property="BorderBrush"
+                                        Value="{DynamicResource NotchAccent}" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Chrome" Property="Opacity" Value="0.5" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Slider: a hairline channel with an accent fill and a paper bead.
+             The stock WPF slider belongs to a different century. -->
+        <Style x:Key="NotchSlider" TargetType="Slider">
+            <Setter Property="Height" Value="26" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Slider">
+                        <Grid Background="Transparent">
+                            <Border Height="4" CornerRadius="2"
+                                    Background="{DynamicResource NotchStroke}"
+                                    VerticalAlignment="Center" />
+                            <!-- The Slider control wires PART_Track itself; adding
+                                 TemplateBindings here would fight the thumb drag. -->
+                            <Track x:Name="PART_Track" VerticalAlignment="Center"
+                                   Orientation="Horizontal" IsDirectionReversed="False">
+                                <Track.DecreaseRepeatButton>
+                                    <RepeatButton Command="{x:Static Slider.DecreaseLarge}" Focusable="False">
+                                        <RepeatButton.Template>
+                                            <ControlTemplate TargetType="RepeatButton">
+                                                <Border Height="4" CornerRadius="2"
+                                                        Background="{DynamicResource NotchAccent}"
+                                                        VerticalAlignment="Center" />
+                                            </ControlTemplate>
+                                        </RepeatButton.Template>
+                                    </RepeatButton>
+                                </Track.DecreaseRepeatButton>
+                                <Track.Thumb>
+                                    <Thumb Width="16" Height="16">
+                                        <Thumb.Template>
+                                            <ControlTemplate TargetType="Thumb">
+                                                <Ellipse Fill="{DynamicResource NotchAccent}"
+                                                         Stroke="{DynamicResource NotchPanel}"
+                                                         StrokeThickness="2" />
+                                            </ControlTemplate>
+                                        </Thumb.Template>
+                                    </Thumb>
+                                </Track.Thumb>
+                                <Track.IncreaseRepeatButton>
+                                    <RepeatButton Command="{x:Static Slider.IncreaseLarge}" Focusable="False">
+                                        <RepeatButton.Template>
+                                            <ControlTemplate TargetType="RepeatButton">
+                                                <Border Height="16" Background="Transparent" />
+                                            </ControlTemplate>
+                                        </RepeatButton.Template>
+                                    </RepeatButton>
+                                </Track.IncreaseRepeatButton>
+                            </Track>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.45" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -150,9 +246,12 @@
                                            FontSize="10" Foreground="{DynamicResource NotchOnAccent}" HorizontalAlignment="Center"
                                            VerticalAlignment="Center" Visibility="Collapsed" />
                             </Border>
-                            <ContentPresenter Margin="8,0,0,0" VerticalAlignment="Center" RecognizesAccessKey="True" />
+                            <ContentPresenter Margin="10,0,0,0" VerticalAlignment="Center" RecognizesAccessKey="True" />
                         </StackPanel>
                         <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource NotchMutedText}" />
+                            </Trigger>
                             <Trigger Property="IsChecked" Value="True">
                                 <Setter TargetName="Box" Property="Background" Value="{DynamicResource NotchAccent}" />
                                 <Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource NotchAccent}" />
@@ -184,7 +283,7 @@
                                             <Grid>
                                                 <ContentPresenter Content="{TemplateBinding Content}"
                                                                   TextElement.Foreground="{DynamicResource NotchText}"
-                                                                  VerticalAlignment="Center" Margin="0,0,18,0" />
+                                                                  VerticalAlignment="Center" Margin="0,0,22,0" />
                                                 <TextBlock Text="&#xE70D;" FontFamily="{DynamicResource NotchIconFont}"
                                                            FontSize="9" Foreground="{DynamicResource NotchMutedText}"
                                                            HorizontalAlignment="Right" VerticalAlignment="Center" />
@@ -194,7 +293,7 @@
                                 </ToggleButton.Template>
                             </ToggleButton>
                             <Popup x:Name="PART_Popup" Placement="Bottom" AllowsTransparency="True"
-                                   IsOpen="{TemplateBinding IsDropDownOpen}" StaysOpen="False" PopupAnimation="Slide">
+                                   IsOpen="{TemplateBinding IsDropDownOpen}" StaysOpen="False" PopupAnimation="Fade">
                                 <Border Background="{DynamicResource NotchPanelRaised}"
                                         BorderBrush="{DynamicResource NotchStroke}" BorderThickness="1"
                                         CornerRadius="8" Margin="0,4,0,0"
@@ -213,6 +312,18 @@
                 <Setter.Value>
                     <Style TargetType="ComboBoxItem">
                         <Setter Property="Foreground" Value="{DynamicResource NotchText}" />
+                        <!-- The generated TextBlock would otherwise take the
+                             app-wide foreground and disappear on the accent
+                             selected row. Bind it to the item's own brush. -->
+                        <Setter Property="ContentTemplate">
+                            <Setter.Value>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding}"
+                                               Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type ComboBoxItem}}}"
+                                               TextTrimming="CharacterEllipsis" />
+                                </DataTemplate>
+                            </Setter.Value>
+                        </Setter>
                         <Setter Property="Template">
                             <Setter.Value>
                                 <ControlTemplate TargetType="ComboBoxItem">
@@ -226,8 +337,6 @@
                                         </Trigger>
                                         <Trigger Property="IsSelected" Value="True">
                                             <Setter TargetName="Row" Property="Background" Value="{DynamicResource NotchAccent}" />
-                                        </Trigger>
-                                        <Trigger Property="IsSelected" Value="True">
                                             <Setter Property="Foreground" Value="{DynamicResource NotchOnAccent}" />
                                         </Trigger>
                                     </ControlTemplate.Triggers>
@@ -239,32 +348,210 @@
             </Setter>
         </Style>
 
-        <!-- Settings toggle: an iOS-style switch (track + sliding knob). -->
+        <!-- Scrollbars: the stock system bar is a bright 17px rail with two
+             arrow buttons — a piece of Windows chrome screwed onto a paper
+             sheet. This one is a two-pixel hairline rail with a four-pixel
+             thumb that widens under the pointer and turns to paper while you
+             drag. The hit target stays the full 16px, so it is easier to grab
+             than the bar it replaces. Implicit, not keyed: every scroll
+             surface (settings, setup, dialogs and text wells) gets it. -->
+        <ControlTemplate x:Key="NotchVerticalScrollTemplate" TargetType="ScrollBar">
+            <Grid Background="Transparent">
+                <Border Width="2" CornerRadius="1" Margin="0,6"
+                        Background="{DynamicResource NotchHairline}"
+                        HorizontalAlignment="Center" />
+                <Track x:Name="PART_Track" Orientation="Vertical"
+                       IsDirectionReversed="True" Margin="0,6">
+                    <Track.DecreaseRepeatButton>
+                        <RepeatButton Command="{x:Static ScrollBar.PageUpCommand}" Focusable="False">
+                            <RepeatButton.Template>
+                                <ControlTemplate TargetType="RepeatButton">
+                                    <Border Background="Transparent" />
+                                </ControlTemplate>
+                            </RepeatButton.Template>
+                        </RepeatButton>
+                    </Track.DecreaseRepeatButton>
+                    <Track.Thumb>
+                        <Thumb>
+                            <Thumb.Template>
+                                <ControlTemplate TargetType="Thumb">
+                                    <Grid Background="Transparent">
+                                        <Border x:Name="ThumbChrome" Width="4" CornerRadius="2"
+                                                Background="{DynamicResource NotchStroke}"
+                                                HorizontalAlignment="Center" />
+                                    </Grid>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsMouseOver" Value="True">
+                                            <Setter TargetName="ThumbChrome" Property="Width" Value="6" />
+                                            <Setter TargetName="ThumbChrome" Property="Background"
+                                                    Value="{DynamicResource NotchMutedText}" />
+                                        </Trigger>
+                                        <Trigger Property="IsDragging" Value="True">
+                                            <Setter TargetName="ThumbChrome" Property="Width" Value="6" />
+                                            <Setter TargetName="ThumbChrome" Property="Background"
+                                                    Value="{DynamicResource NotchAccent}" />
+                                        </Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </Thumb.Template>
+                        </Thumb>
+                    </Track.Thumb>
+                    <Track.IncreaseRepeatButton>
+                        <RepeatButton Command="{x:Static ScrollBar.PageDownCommand}" Focusable="False">
+                            <RepeatButton.Template>
+                                <ControlTemplate TargetType="RepeatButton">
+                                    <Border Background="Transparent" />
+                                </ControlTemplate>
+                            </RepeatButton.Template>
+                        </RepeatButton>
+                    </Track.IncreaseRepeatButton>
+                </Track>
+            </Grid>
+        </ControlTemplate>
+
+        <!-- The same control laid down. Kept so a stray horizontal viewport
+             gets the paper rail instead of the system bevel. -->
+        <ControlTemplate x:Key="NotchHorizontalScrollTemplate" TargetType="ScrollBar">
+            <Grid Background="Transparent">
+                <Border Height="2" CornerRadius="1" Margin="6,0"
+                        Background="{DynamicResource NotchHairline}"
+                        VerticalAlignment="Center" />
+                <Track x:Name="PART_Track" Orientation="Horizontal"
+                       IsDirectionReversed="False" Margin="6,0">
+                    <Track.DecreaseRepeatButton>
+                        <RepeatButton Command="{x:Static ScrollBar.PageLeftCommand}" Focusable="False">
+                            <RepeatButton.Template>
+                                <ControlTemplate TargetType="RepeatButton">
+                                    <Border Background="Transparent" />
+                                </ControlTemplate>
+                            </RepeatButton.Template>
+                        </RepeatButton>
+                    </Track.DecreaseRepeatButton>
+                    <Track.Thumb>
+                        <Thumb>
+                            <Thumb.Template>
+                                <ControlTemplate TargetType="Thumb">
+                                    <Grid Background="Transparent">
+                                        <Border x:Name="ThumbChrome" Height="4" CornerRadius="2"
+                                                Background="{DynamicResource NotchStroke}"
+                                                VerticalAlignment="Center" />
+                                    </Grid>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsMouseOver" Value="True">
+                                            <Setter TargetName="ThumbChrome" Property="Height" Value="6" />
+                                            <Setter TargetName="ThumbChrome" Property="Background"
+                                                    Value="{DynamicResource NotchMutedText}" />
+                                        </Trigger>
+                                        <Trigger Property="IsDragging" Value="True">
+                                            <Setter TargetName="ThumbChrome" Property="Height" Value="6" />
+                                            <Setter TargetName="ThumbChrome" Property="Background"
+                                                    Value="{DynamicResource NotchAccent}" />
+                                        </Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </Thumb.Template>
+                        </Thumb>
+                    </Track.Thumb>
+                    <Track.IncreaseRepeatButton>
+                        <RepeatButton Command="{x:Static ScrollBar.PageRightCommand}" Focusable="False">
+                            <RepeatButton.Template>
+                                <ControlTemplate TargetType="RepeatButton">
+                                    <Border Background="Transparent" />
+                                </ControlTemplate>
+                            </RepeatButton.Template>
+                        </RepeatButton>
+                    </Track.IncreaseRepeatButton>
+                </Track>
+            </Grid>
+        </ControlTemplate>
+
+        <Style x:Key="NotchScrollBar" TargetType="ScrollBar">
+            <Setter Property="Width" Value="16" />
+            <Setter Property="Height" Value="Auto" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="OverridesDefaultStyle" Value="True" />
+            <Setter Property="SnapsToDevicePixels" Value="True" />
+            <Setter Property="Template" Value="{StaticResource NotchVerticalScrollTemplate}" />
+            <Style.Triggers>
+                <Trigger Property="Orientation" Value="Vertical">
+                    <Setter Property="Width" Value="16" />
+                    <Setter Property="Height" Value="Auto" />
+                    <Setter Property="Template" Value="{StaticResource NotchVerticalScrollTemplate}" />
+                </Trigger>
+                <Trigger Property="Orientation" Value="Horizontal">
+                    <Setter Property="Width" Value="Auto" />
+                    <Setter Property="Height" Value="16" />
+                    <Setter Property="Template" Value="{StaticResource NotchHorizontalScrollTemplate}" />
+                </Trigger>
+                <Trigger Property="IsEnabled" Value="False">
+                    <Setter Property="Opacity" Value="0.45" />
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
+        <Style TargetType="ScrollBar" BasedOn="{StaticResource NotchScrollBar}" />
+
+        <!-- Settings toggle: a physical switch rather than a checkbox that
+             teleports. 46x28 with a 22px knob and 3px of inset gives the knob
+             18px of travel; the thumb eases across, so the state change reads
+             as a movement instead of a repaint. -->
         <Style x:Key="NotchSwitch" TargetType="CheckBox">
             <Setter Property="Cursor" Value="Hand" />
             <Setter Property="VerticalAlignment" Value="Center" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="CheckBox">
-                        <Grid>
-                            <!-- The switch is the size it is because the knob
-                                 needs a thumb's worth of travel: 44x26 with a
-                                 22px knob and 2px of inset, so the control reads
-                                 as a physical toggle at a glance. -->
-                            <Border x:Name="Track" Width="44" Height="26" CornerRadius="13"
+                        <Grid x:Name="Root" Width="46" Height="28" Background="Transparent">
+                            <Border x:Name="Track" CornerRadius="14"
                                     Background="{DynamicResource NotchPanelHover}"
                                     BorderBrush="{DynamicResource NotchStroke}" BorderThickness="1" />
-                            <Ellipse x:Name="Knob" Width="22" Height="22"
-                                     Fill="{DynamicResource NotchMutedText}"
-                                     HorizontalAlignment="Left" Margin="2,0,0,0" />
+                            <Border x:Name="Knob" Width="22" Height="22" CornerRadius="11"
+                                    Background="{DynamicResource NotchMutedText}"
+                                    HorizontalAlignment="Left" VerticalAlignment="Center"
+                                    Margin="3,0,0,0">
+                                <Border.RenderTransform>
+                                    <TranslateTransform x:Name="KnobShift" X="0" />
+                                </Border.RenderTransform>
+                            </Border>
                         </Grid>
                         <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Track" Property="Background"
+                                        Value="{DynamicResource NotchStroke}" />
+                            </Trigger>
                             <Trigger Property="IsChecked" Value="True">
                                 <Setter TargetName="Track" Property="Background" Value="{DynamicResource NotchAccent}" />
                                 <Setter TargetName="Track" Property="BorderBrush" Value="{DynamicResource NotchAccent}" />
-                                <Setter TargetName="Knob" Property="HorizontalAlignment" Value="Right" />
-                                <Setter TargetName="Knob" Property="Margin" Value="0,0,2,0" />
-                                <Setter TargetName="Knob" Property="Fill" Value="{DynamicResource NotchOnAccent}" />
+                                <Setter TargetName="Knob" Property="Background" Value="{DynamicResource NotchOnAccent}" />
+                                <Trigger.EnterActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="KnobShift"
+                                                             Storyboard.TargetProperty="X"
+                                                             To="18" Duration="0:0:0.16">
+                                                <DoubleAnimation.EasingFunction>
+                                                    <QuarticEase EasingMode="EaseOut" />
+                                                </DoubleAnimation.EasingFunction>
+                                            </DoubleAnimation>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.EnterActions>
+                                <Trigger.ExitActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="KnobShift"
+                                                             Storyboard.TargetProperty="X"
+                                                             To="0" Duration="0:0:0.16">
+                                                <DoubleAnimation.EasingFunction>
+                                                    <QuarticEase EasingMode="EaseOut" />
+                                                </DoubleAnimation.EasingFunction>
+                                            </DoubleAnimation>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.ExitActions>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Root" Property="Opacity" Value="0.45" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>

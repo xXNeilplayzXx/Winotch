@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Data;
 using System.Windows.Media;
 using Winotch.Engine;
 
@@ -75,20 +76,40 @@ internal static class DialogUi
 
     public static Button Button(string content, bool primary = false, bool danger = false)
     {
-        var b = new Button
+        // The app-wide TextBlock style sets a foreground, and that style wins
+        // over the foreground a Button would otherwise inherit. Give the label
+        // its own local brush: a paper-on-paper Done button is not a theme, it
+        // is a missing contrast pair.
+        var foreground = danger ? Danger : primary ? OnAccent : Text;
+        var weight = primary || danger ? FontWeights.SemiBold : FontWeights.Normal;
+        var label = new TextBlock
         {
-            Content = content,
+            Text = content,
+            FontSize = 12,
+            FontWeight = weight,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        var button = new Button
+        {
+            Content = label,
             Background = primary ? Accent : CardHover,
-            Foreground = primary ? OnAccent : Text,
+            Foreground = foreground,
             BorderBrush = primary ? Accent : Stroke,
             BorderThickness = new Thickness(1),
             Padding = new Thickness(14, 6, 14, 6),
             FontSize = 12,
-            FontWeight = primary || danger ? FontWeights.SemiBold : FontWeights.Normal,
+            FontWeight = weight,
             Cursor = System.Windows.Input.Cursors.Hand,
         };
-        if (danger) b.Foreground = Danger;
-        return b;
+        // One owner for the label colour: callers that repaint the button —
+        // the card-size segmented picker does — move the text with the fill.
+        label.SetBinding(TextBlock.ForegroundProperty, new Binding("Foreground")
+        {
+            RelativeSource = new RelativeSource(RelativeSourceMode.FindAncestor,
+                typeof(System.Windows.Controls.Button), 1),
+        });
+        return button;
     }
 
     public static TextBlock Label(string text, double size = 12.5, bool muted = false, FontWeight? weight = null)
@@ -230,7 +251,11 @@ internal static class DialogUi
             case System.Windows.Controls.Primitives.RangeBase range:
                 range.Foreground = Recolor(range.Foreground, previous, theme);
                 break;
-            case TextBlock textBlock:
+            case TextBlock textBlock when !BindingOperations.IsDataBound(
+                textBlock, TextBlock.ForegroundProperty):
+                // A button label follows its button's Foreground through a
+                // binding; writing a local brush here would sever that link and
+                // leave the selected card-size segment on the old colour.
                 textBlock.Foreground = Recolor(textBlock.Foreground, previous, theme);
                 break;
             case System.Windows.Documents.Run run:
@@ -523,7 +548,7 @@ public sealed class LauncherEditWindow : Window
                 {
                     Width = 20,
                     Height = 20,
-                    Margin = new Thickness(0, 0, 8, 0),
+                    Margin = new Thickness(0, 0, 12, 0),
                     VerticalAlignment = VerticalAlignment.Center,
                     Source = AppIcons.GetImageSource(app),
                 };
@@ -617,7 +642,7 @@ public sealed class LauncherEditWindow : Window
                     {
                         Width = 16,
                         Height = 16,
-                        Margin = new Thickness(0, 0, 5, 0),
+                        Margin = new Thickness(0, 0, 8, 0),
                         VerticalAlignment = VerticalAlignment.Center,
                         Source = chipIcon,
                     });

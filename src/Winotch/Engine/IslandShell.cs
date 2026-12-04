@@ -20,7 +20,7 @@ public sealed class IslandShell
     // and a progress hairline. A fixed width stops a long track title from
     // stretching the pill across the screen — the title scrolls instead.
     private const double MediaChipWidth = 150;
-    private const double MediaChipTextWidth = 116;
+    private const double MediaChipTextWidth = 112;
     private const float MediaTitleSize = 11.5f;
     private const double ExpandedWidth = 398;
     private const double ExpandedWidthHorizontal = 620;
@@ -1861,8 +1861,11 @@ public sealed class IslandShell
                 if (mini.Kind is { } kind && mini.Text is { } text)
                 {
                     // Keep the selected readout compact and self-sizing, just like
-                    // the old battery chip. Weather uses a short temperature label.
-                    items.Add(new MiniItem(kind, 20 + TextKit.Measure(text, 10.5f, TextKit.Monospace)));
+                    // the old battery chip. The battery draws its icon at x+8 and
+                    // starts the label at x+24, so it needs 32px of lead — 20px
+                    // let the percentage run 4px into the next chip's gap.
+                    var lead = kind == MiniKind.Battery ? 32 : 20;
+                    items.Add(new MiniItem(kind, lead + TextKit.Measure(text, 10.5f, TextKit.Monospace)));
                 }
                 break;
         }
@@ -2074,10 +2077,10 @@ public sealed class IslandShell
                     var callW = (float)item.Width - 12;
                     FillRound(canvas, x + 6, cy - 11, callW, 22, 11, ShellUi.Fade(ShellUi.Ok, 0.16));
                     ShellUi.DrawGlyph(canvas, "\uE717", x + 18, cy, 11, ShellUi.Ok);
-                    var callBudget = Math.Min(item.Width - 34, rect.Right - x - 8);
+                    var callBudget = Math.Min(item.Width - 40, rect.Right - x - 8);
                     TextKit.DrawLeftCentered(canvas,
                         ShellUi.Ellipsize(CallLabel(), (float)Math.Max(40, callBudget), 11.5f, TextKit.Semibold),
-                        x + 26, (float)cy, 11.5f, ShellUi.Ok, TextKit.Semibold);
+                        x + 32, (float)cy, 11.5f, ShellUi.Ok, TextKit.Semibold);
                     break;
                 case MiniKind.Focus:
                     // Centred on the chip's own box. The bubble used to be drawn a
@@ -2236,7 +2239,7 @@ public sealed class IslandShell
         {
             ShellUi.DrawGlyph(canvas, "\uE945", cx, cy, 8.5f, ShellUi.Ok);
         }
-        TextKit.Draw(canvas, text, cx + 11, cy - 8, 10.5f, ShellUi.Fade(ShellUi.Muted, 0.95), TextKit.Monospace);
+        TextKit.Draw(canvas, text, cx + 16, cy - 8, 10.5f, ShellUi.Fade(ShellUi.Muted, 0.95), TextKit.Monospace);
     }
 
     // ------------------------------------------------------------- panel
@@ -2271,9 +2274,9 @@ public sealed class IslandShell
         }
 
         var headerCy = y + 21;
-        DrawIconButton(canvas, right - 24, headerCy, "\uE711", QuitRequested);
-        DrawIconButton(canvas, right - 52, headerCy, "\uE713", OpenSettingsRequested);
-        DrawIconButton(canvas, right - 80, headerCy, "\uE710", () => _addMenuOpen = !_addMenuOpen);
+        DrawIconButton(canvas, right - 26, headerCy, "\uE711", QuitRequested);
+        DrawIconButton(canvas, right - 56, headerCy, "\uE713", OpenSettingsRequested);
+        DrawIconButton(canvas, right - 86, headerCy, "\uE710", () => _addMenuOpen = !_addMenuOpen);
 
         // One column pass feeds the extent and the cards; the panel height
         // still has its own split because hidden widgets keep their gap there.
@@ -2614,7 +2617,7 @@ public sealed class IslandShell
         // keeps 8.5px mono from reading as a smudge, and the width reserved on
         // the right stops a long name running into the status slot.
         var headerLabel = ShellUi.Ellipsize(WidgetSettings.CardTitle(id).ToUpperInvariant(),
-            Math.Max(40, width - 142), 8.5f, TextKit.Monospace);
+            Math.Max(40, width - 150), 8.5f, TextKit.Monospace);
         TextKit.Draw(canvas, headerLabel, left + 16, top + 10, 8.5f,
             headerColor, TextKit.Monospace, tracking: 0.55f);
 
@@ -2624,7 +2627,7 @@ public sealed class IslandShell
             if (alpha <= 0.01) return;
             // Grows out of the cluster's own corner rather than its centre: the
             // controls belong to this card and appear where they will stay.
-            var anchorX = right - 20;
+            var anchorX = right - 22;
             var appear = 0.94f + 0.06f * (float)alpha;
             canvas.Save();
             canvas.Translate(anchorX, cy);
@@ -2679,32 +2682,22 @@ public sealed class IslandShell
     private void DrawCardControls(SKCanvas canvas, string id, IReadOnlyList<string> enabled,
         int index, float right, float cy, double alpha)
     {
-        DrawCardIconButton(canvas, right - 20, cy, "\uE711", () => RemoveWidget(id), alpha);
-        var cx = right - 20;
+        DrawCardIconButton(canvas, right - 22, cy, "\uE711", () => RemoveWidget(id), alpha);
+        var cx = right - 22;
 
-        Action? edit = id switch
-        {
-            "notes" => () => NotesEditRequested?.Invoke(),
-            "weather" => () => WeatherEditRequested?.Invoke(),
-            "launcher" => () => LauncherEditRequested?.Invoke(),
-            "system" => () => SystemMetricsEditRequested?.Invoke(),
-            "calendar" => () => CalendarSourceEditRequested?.Invoke(),
-            // Cards with nothing else to configure just pick their size.
-            "clock" or "media" or "clipboard" or "actions" or "inbox" => () => CardSizeEditRequested?.Invoke(id),
-            _ => null,
-        };
+        var edit = CardEditorAction(id);
         if (edit is not null)
         {
-            DrawCardIconButton(canvas, cx - 28, cy, "\uE713", edit, alpha);
+            DrawCardIconButton(canvas, cx - 30, cy, "\uE713", edit, alpha);
         }
 
-        var downX = cx - (edit is not null ? 56 : 28);
+        var downX = cx - (edit is not null ? 60 : 30);
         if (index >= 0 && index < enabled.Count - 1)
         {
             DrawCardIconButton(canvas, downX, cy, "\uE70D", () => MoveWidget(id, 1), alpha);
         }
 
-        var upX = downX - 28;
+        var upX = downX - 30;
         if (index > 0)
         {
             DrawCardIconButton(canvas, upX, cy, "\uE70E", () => MoveWidget(id, -1), alpha);
@@ -2714,8 +2707,9 @@ public sealed class IslandShell
     /// <summary>The confirmation flash for a move, drawn from the card's own
     /// state rather than the hover cluster. After a reorder the pointer usually
     /// lands on the neighbour that took the clicked card's slot, so the card
-    /// that moved is no longer the lit one; the four cluster slots are fixed,
-    /// so the flash can find its arrow without the buttons being painted.</summary>
+    /// that moved is no longer the lit one. The cluster slots are fixed for a
+    /// given card, so the flash can find its arrow without the buttons being
+    /// painted — but the slots shift left by one when there is no ⚙.</summary>
     private void DrawArrowFlash(SKCanvas canvas, string id, float right, float cy, double alpha,
         int index, int count)
     {
@@ -2724,11 +2718,30 @@ public sealed class IslandShell
         // that moved to the top has no ↑, and a flash there would promise a
         // control that was deliberately left out.
         if (_arrowFlashDir > 0 ? index >= count - 1 : index <= 0) return;
-        var flashX = _arrowFlashDir > 0 ? right - 76 : right - 104;
+        var hasEdit = CardEditorAction(id) is not null;
+        var flashX = _arrowFlashDir > 0
+            ? right - (hasEdit ? 82 : 52)
+            : right - (hasEdit ? 112 : 82);
         ShellUi.FillCircle(canvas, flashX, cy, 15, ShellUi.Fade(ShellUi.Accent, alpha));
         ShellUi.DrawGlyph(canvas, _arrowFlashDir > 0 ? "\uE70D" : "\uE70E",
             flashX, cy, 12.5f, ShellUi.Fade(ShellUi.OnAccent, alpha));
     }
+
+    /// <summary>The gear action for a card, or null for a card that has no
+    /// editor. Shared by the cluster and the move-flash so the two cannot drift
+    /// apart when the gear is absent (Focus has no editor).</summary>
+    private Action? CardEditorAction(string id) => id switch
+    {
+        "notes" => () => NotesEditRequested?.Invoke(),
+        "weather" => () => WeatherEditRequested?.Invoke(),
+        "launcher" => () => LauncherEditRequested?.Invoke(),
+        "system" => () => SystemMetricsEditRequested?.Invoke(),
+        "calendar" => () => CalendarSourceEditRequested?.Invoke(),
+        // Cards with nothing else to configure just pick their size.
+        "clock" or "media" or "clipboard" or "actions" or "inbox" =>
+            () => CardSizeEditRequested?.Invoke(id),
+        _ => null,
+    };
 
     private const float AddMenuWidth = 172f;
     private const float AddMenuCaptionHeight = 26f;
@@ -2970,11 +2983,11 @@ public sealed class IslandShell
             // brighter: colour alone is not a reliable reading of "new".
             ShellUi.FillCircle(canvas, left + 17, rowY + 11, 2.6f,
                 item.Read ? ShellUi.Fade(ShellUi.Hairline, 1) : ShellUi.Accent);
-            var title = ShellUi.Ellipsize(item.Title, width - 60, 11.5f, TextKit.Semibold);
-            TextKit.Draw(canvas, title, left + 28, rowY + 3, 11.5f,
+            var title = ShellUi.Ellipsize(item.Title, width - 64, 11.5f, TextKit.Semibold);
+            TextKit.Draw(canvas, title, left + 31, rowY + 3, 11.5f,
                 item.Read ? ShellUi.Fade(ShellUi.Muted, 1) : ShellUi.Text, TextKit.Semibold);
             var body = string.IsNullOrWhiteSpace(item.Body) ? item.CreatedAt.ToLocalTime().ToString("t") : item.Body;
-            TextKit.Draw(canvas, ShellUi.Ellipsize(body, width - 60, 9.5f, TextKit.Regular), left + 28, rowY + 19, 9.5f,
+            TextKit.Draw(canvas, ShellUi.Ellipsize(body, width - 64, 9.5f, TextKit.Regular), left + 31, rowY + 19, 9.5f,
                 ShellUi.Fade(ShellUi.Muted, item.Read ? 0.8 : 1));
             if (i < rows - 1)
             {
@@ -3037,9 +3050,12 @@ public sealed class IslandShell
             // "No metrics enabled") wider than the row; clip it there so it can
             // never run back over its own label.
             var shownValue = ShellUi.Ellipsize(value,
-                contentRight - contentLeft - (icon is null ? 0 : 15), 10.5f, valueFace);
+                contentRight - contentLeft - (icon is null ? 0 : 22), 10.5f, valueFace);
             var valueWidth = TextKit.Measure(shownValue, 10.5f, valueFace);
-            TextKit.Draw(canvas, shownValue, contentRight - valueWidth - (icon is null ? 0 : 15),
+            // The charging bolt sits 8px beyond the number's right edge. At
+            // 1px it read as a stray mark touching the percentage; at 8 it is
+            // a separate badge.
+            TextKit.Draw(canvas, shownValue, contentRight - valueWidth - (icon is null ? 0 : 22),
                 rowY, 10.5f, ShellUi.Text, valueFace);
             if (icon is not null)
             {
@@ -3098,7 +3114,7 @@ public sealed class IslandShell
             ShellUi.DrawGlyph(canvas, "\uE189", artRect.MidX, artRect.MidY, 17, ShellUi.Accent);
         }
 
-        var textLeft = artRect.Right + 12;
+        var textLeft = artRect.Right + 14;
         // The transport reserve is the text block's right edge: a long title
         // ellipsizes before it reaches the buttons instead of under them.
         var transportLeft = right - 94;
@@ -3196,8 +3212,8 @@ public sealed class IslandShell
         var volumeLabelWidth = TextKit.Measure(volumeLabel, 9f, TextKit.Semibold);
         TextKit.Draw(canvas, volumeLabel, right - 16 - volumeLabelWidth, volumeCy - 6, 9f,
             _mediaVolumeMuted ? ShellUi.Ok : ShellUi.Fade(ShellUi.Muted, 1), TextKit.Semibold);
-        var volumeLeft = left + 46;
-        var volumeRight = right - 16 - volumeLabelWidth - 8;
+        var volumeLeft = left + 50;
+        var volumeRight = right - 16 - volumeLabelWidth - 10;
         var volumeStrip = new SKRect(volumeLeft, volumeCy - 10, volumeRight, volumeCy + 10);
         _mediaVolumeRect = volumeStrip;
         _mediaVolumeRectScreen = ScreenRect(volumeStrip);
@@ -3282,7 +3298,7 @@ public sealed class IslandShell
                 ShellUi.Fade(ShellUi.Accent, opacity));
         }
 
-        var textLeft = x + 27;
+        var textLeft = x + 31;
         var title = media.Title.Length > 0 ? media.Title : "Now playing";
         var hasArtist = media.Artist.Length > 0;
         var titleY = hasArtist ? cy - 5 : cy - 2;
@@ -3872,9 +3888,9 @@ public sealed class IslandShell
         }
 
         var textX = chipX + 34;
-        var copyX = right - 36;
-        var delX = right - 12;
-        var text = ShellUi.Ellipsize(entry.Preview(60), copyX - textX - 12, 11f, TextKit.Regular);
+        var copyX = right - 43;
+        var delX = right - 13;
+        var text = ShellUi.Ellipsize(entry.Preview(60), copyX - textX - 14, 11f, TextKit.Regular);
         TextKit.Draw(canvas, text, textX, chipY + 7, 11f,
             hovering ? ShellUi.Text : ShellUi.Fade(ShellUi.Text, 0.94f));
 
@@ -4017,7 +4033,9 @@ public sealed class IslandShell
         if (alpha <= 0.01) return;
         var color = GlossySkin && _resolvedTheme.IsLight ? Col.Rgba(0x2B, 0x25, 0x1E) : ShellUi.Text;
         var hover = GlossySkin && _resolvedTheme.IsLight ? Col.Rgba(0xE7, 0xDF, 0xD1) : ShellUi.CardHover;
-        var hovering = alpha > 0.5 && Math.Abs(_cursorX - cx) <= 16 && Math.Abs(_cursorY - cy) <= 16;
+        // 14.5px, not 16: the cluster's centres are 30px apart, so a 16px
+        // hover radius lit two discs at once in the gap between them.
+        var hovering = alpha > 0.5 && Math.Abs(_cursorX - cx) <= 14.5 && Math.Abs(_cursorY - cy) <= 14.5;
         var bounds = new SKRect(cx - 15, cy - 15, cx + 15, cy + 15);
         var pressed = action is not null && IsPressed(bounds);
         var pressScale = pressed ? 0.94f : 1f;
@@ -4063,7 +4081,7 @@ public sealed class IslandShell
 
     private void DrawIconButton(SKCanvas canvas, float cx, float cy, string glyph, Action? action)
     {
-        var hovering = Math.Abs(_cursorX - cx) <= 16 && Math.Abs(_cursorY - cy) <= 16;
+        var hovering = Math.Abs(_cursorX - cx) <= 14.5 && Math.Abs(_cursorY - cy) <= 14.5;
         var bounds = new SKRect(cx - 15, cy - 15, cx + 15, cy + 15);
         var pressed = IsPressed(bounds);
         // Compression, not a colour change. The hit area stays put, so nothing
@@ -4220,7 +4238,7 @@ public sealed class IslandShell
             muted ? ShellUi.Ok : ShellUi.Fade(ShellUi.Muted, 1), TextKit.Semibold);
 
         var trackLeft = left + 34;
-        var trackRight = right - 16 - labelWidth - 8;
+        var trackRight = right - 16 - labelWidth - 10;
         var trackW = Math.Max(8, trackRight - trackLeft);
         var strip = new SKRect(trackLeft, top + 92, trackRight, top + 104);
         _mediaVolumeRect = strip;
