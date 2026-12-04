@@ -40,6 +40,53 @@
             <Setter Property="VerticalAlignment" Value="Center" />
         </Style>
 
+        <!-- Keyboard focus, for every control in the app.
+             WPF's stock focus adorner is a dotted rectangle drawn around the
+             whole control, which on a 9px-radius chip reads as a selection box
+             left over from another program. This is a single accent ring that
+             hugs the surface instead. It is attached as FocusVisualStyle, so
+             WPF shows it only when the keyboard is what moved focus — a mouse
+             press never paints it. -->
+        <Style x:Key="NotchFocusVisual">
+            <Setter Property="Control.Template">
+                <Setter.Value>
+                    <ControlTemplate>
+                        <Border Margin="-3" CornerRadius="10"
+                                BorderThickness="1.5"
+                                BorderBrush="{DynamicResource NotchAccent}"
+                                Opacity="0.85"
+                                IsHitTestVisible="False"
+                                SnapsToDevicePixels="True" />
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- A transparent button used to give a painterly Border a real
+             keyboard and automation identity. The Border keeps owning the
+             look and its hover / selected states; this contributes only the
+             tab stop, Space / Enter activation, a Button control type, and the
+             focus ring. Used by the settings index and every option chip. -->
+        <Style x:Key="NotchBareButton" TargetType="Button">
+            <Setter Property="Focusable" Value="True" />
+            <Setter Property="FocusVisualStyle" Value="{StaticResource NotchFocusVisual}" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="VerticalContentAlignment" Value="Stretch" />
+            <Setter Property="SnapsToDevicePixels" Value="True" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                          VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
         <Style TargetType="TextBlock">
             <Setter Property="FontFamily" Value="{DynamicResource NotchUiFont}" />
             <Setter Property="Foreground" Value="{DynamicResource NotchText}" />
@@ -48,6 +95,7 @@
         <Style TargetType="Button">
             <Setter Property="FontFamily" Value="{DynamicResource NotchUiFont}" />
             <Setter Property="Foreground" Value="{DynamicResource NotchText}" />
+            <Setter Property="FocusVisualStyle" Value="{StaticResource NotchFocusVisual}" />
             <Setter Property="Background" Value="{DynamicResource NotchPanelRaised}" />
             <Setter Property="BorderThickness" Value="0" />
             <Setter Property="Padding" Value="10,5" />
@@ -128,6 +176,9 @@
              template brings the system bevel and a white caret into a sheet
              made of ink. -->
         <Style TargetType="TextBox">
+            <!-- The field draws its own accent border on keyboard focus; a
+                 second ring around the well would double the cue. -->
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
             <Setter Property="FontFamily" Value="{DynamicResource NotchUiFont}" />
             <Setter Property="FontSize" Value="12.5" />
             <Setter Property="Foreground" Value="{DynamicResource NotchText}" />
@@ -172,6 +223,7 @@
              The stock WPF slider belongs to a different century. -->
         <Style x:Key="NotchSlider" TargetType="Slider">
             <Setter Property="Height" Value="26" />
+            <Setter Property="FocusVisualStyle" Value="{StaticResource NotchFocusVisual}" />
             <Setter Property="VerticalAlignment" Value="Center" />
             <Setter Property="Template">
                 <Setter.Value>
@@ -234,6 +286,7 @@
         <Style TargetType="CheckBox">
             <Setter Property="Foreground" Value="{DynamicResource NotchText}" />
             <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FocusVisualStyle" Value="{StaticResource NotchFocusVisual}" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="CheckBox">
@@ -266,6 +319,7 @@
         <!-- Dark combo box for the font picker (dropdown chrome included). -->
         <Style x:Key="NotchCombo" TargetType="ComboBox">
             <Setter Property="Foreground" Value="{DynamicResource NotchText}" />
+            <Setter Property="FocusVisualStyle" Value="{StaticResource NotchFocusVisual}" />
             <Setter Property="BorderBrush" Value="{DynamicResource NotchStroke}" />
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="Template">
@@ -466,6 +520,9 @@
         </ControlTemplate>
 
         <Style x:Key="NotchScrollBar" TargetType="ScrollBar">
+            <!-- Scrolled content, not the bar, takes the keyboard. A tab stop
+                 on the 2px rail would be a stop with nothing to press. -->
+            <Setter Property="Focusable" Value="False" />
             <Setter Property="Width" Value="16" />
             <Setter Property="Height" Value="Auto" />
             <Setter Property="Background" Value="Transparent" />
@@ -497,6 +554,7 @@
              as a movement instead of a repaint. -->
         <Style x:Key="NotchSwitch" TargetType="CheckBox">
             <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FocusVisualStyle" Value="{StaticResource NotchFocusVisual}" />
             <Setter Property="VerticalAlignment" Value="Center" />
             <Setter Property="Template">
                 <Setter.Value>

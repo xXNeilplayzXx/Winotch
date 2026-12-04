@@ -121,6 +121,8 @@ dotnet test    tests/Winotch.Tests/Winotch.Tests.csproj -c Release
 
 The projects are named directly because `Winotch.slnx` needs the **.NET 9 SDK or later** to parse; the app itself targets .NET 8. Open the solution in Visual Studio 2022 17.13+ if you prefer — it reads the same projects.
 
+`dotnet test` also runs `WindowsSmokeTests`, which reads this machine's brightness probe, ACPI panel and audio endpoint — and only writes to the audio endpoint when `WINOTCH_SMOKE_AUDIO=1` is set. The checks that need the running pill (the brightness switch, the card's mute and the claimed keys) are a manual sheet in [`tests/windows-smoke.md`](tests/windows-smoke.md).
+
 Run it with `dotnet run --project src/Winotch`, or launch the built exe.
 
 Tagging a commit `vX.Y.Z` and pushing it triggers the [build-test-release](.github/workflows/build-release.yml) workflow, which tests, publishes the self-contained `Winotch.exe` and attaches it to the release. The MSIX packaging project is separate and requires Windows with Visual Studio's MSIX Packaging Tools; the portable zip remains the automated release artifact.

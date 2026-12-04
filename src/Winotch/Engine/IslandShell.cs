@@ -83,6 +83,8 @@ public sealed class IslandShell
     public event Action? MediaPlayPauseRequested;
     public event Action? MediaNextRequested;
     public event Action<double>? MediaSeekRequested;
+    public event Action? VolumeDragStarted;
+    public event Action? VolumeDragEnded;
     public event Action<float>? VolumeChangedRequested;
     public event Action? VolumeMuteRequested;
     public event Action<long>? CopyClipboardEntryRequested;
@@ -1550,8 +1552,8 @@ public sealed class IslandShell
     }
 
     private int LauncherRows(WinotchSettings settings) =>
-        Math.Max(1, (int)Math.Ceiling(Math.Min(settings.Widgets.LauncherApps.Count, 12) /
-            (UseColumns(settings) ? 3.0 : 4.0)));
+        PanelLayout.LauncherRows(settings.Widgets.LauncherApps.Count,
+            UseColumns(settings) ? 3 : 4);
 
     public bool IsInteractiveAt(double xDip, double yDip)
     {
@@ -2112,7 +2114,7 @@ public sealed class IslandShell
 
         var glyph = hud.Spec.Kind == HudKind.Brightness
             ? "\uE706"
-            : hud.Muted ? "\uE74F" : "\uE767";
+            : VolumeGlyph.For(hud.Muted);
         ShellUi.DrawGlyph(canvas, glyph, rect.Left + 20, cy, 13, color, (float)opacity);
 
         // One continuous bar, poured from the left. A level control is never
@@ -2315,7 +2317,7 @@ public sealed class IslandShell
                 // answer on their own controls.
                 DrawCard(canvas, cardLeft, ftop, cardWidth, (float)cardH,
                     scale.BorderRadius(13f), scale.BorderWidth(1f),
-                    liftOnHover: id is "notes" or "calendar");
+                    liftOnHover: id is "notes" or "calendar" or "weather");
                 // Body first, header last: Click walks the buttons in reverse, so a
                 // lit ✕ must beat the body target that extends underneath it.
                 DrawWidgetBody(canvas, cardLeft, ftop, cardWidth, id, settings);
@@ -2355,14 +2357,22 @@ public sealed class IslandShell
                 var overScrollbar = _pointerX >= rect.Right - PanelScrollbarWidth &&
                                     _pointerX <= rect.Right &&
                                     _pointerY >= trackTop && _pointerY <= trackBottom;
-                var thumbWidth = overScrollbar ? PanelScrollThumbHoverWidth : PanelScrollThumbWidth;
+                var thumbWidth = overScrollbar || _panelScrollDragging
+                    ? PanelScrollThumbHoverWidth
+                    : PanelScrollThumbWidth;
                 var thumbLeft = rect.Right - PanelScrollbarCenterInset -
                                 (thumbWidth - PanelScrollThumbWidth) / 2;
                 FillRound(canvas, rect.Right - PanelScrollbarCenterInset, trackTop,
                     PanelScrollThumbWidth, trackH, PanelScrollThumbRadius,
                     ShellUi.Fade(ShellUi.Text, 0.06f));
+                // While the thumb is held it turns to paper, the same cue the
+                // settings scrollbar gives: grabbing it is a state, not just a
+                // bigger target under the pointer.
                 FillRound(canvas, thumbLeft, thumbY, thumbWidth, (float)thumbH,
-                    PanelScrollThumbRadius, ShellUi.Fade(ShellUi.Text, overScrollbar ? 0.4 : 0.28));
+                    PanelScrollThumbRadius,
+                    _panelScrollDragging
+                        ? ShellUi.Accent
+                        : ShellUi.Fade(ShellUi.Text, overScrollbar ? 0.4 : 0.28));
                 if (overScrollbar) AnyHoverButton = true;
             }
         }
@@ -2948,11 +2958,6 @@ public sealed class IslandShell
 
     private void DrawInboxWidget(SKCanvas canvas, float left, float top, float width, WinotchSettings settings)
     {
-        var unread = InboxItems.Count(item => !item.Read);
-        var count = unread == 1 ? "1 NEW" : $"{unread} NEW";
-        TextKit.Draw(canvas, count, left + 16, top + 34, 9f,
-            ShellUi.Fade(unread > 0 ? ShellUi.Accent : ShellUi.Muted, 0.95f),
-            TextKit.Monospace, tracking: 0.5f);
         if (InboxItems.Count == 0)
         {
             TextKit.Draw(canvas, "Notification history is empty.", left + 16, top + 48, 11f, ShellUi.Fade(ShellUi.Muted, 0.95f));
@@ -2960,6 +2965,13 @@ public sealed class IslandShell
                 ShellUi.Fade(ShellUi.Muted, 0.85f));
             return;
         }
+
+        var unread = InboxItems.Count(item => !item.Read);
+        // "0 NEW" reads like a count that failed; the state has a name.
+        var count = unread == 0 ? "ALL READ" : unread == 1 ? "1 NEW" : $"{unread} NEW";
+        TextKit.Draw(canvas, count, left + 16, top + 34, 9f,
+            ShellUi.Fade(unread > 0 ? ShellUi.Accent : ShellUi.Muted, 0.95f),
+            TextKit.Monospace, tracking: 0.5f);
 
         RegisterButton(ChipRight(canvas, "Clear", left + width - 16, top + 48, false), ClearInboxRequested);
         if (!settings.WindowsNotificationInboxEnabled && !InboxItems.Any(item => item.Id.StartsWith("windows:", StringComparison.Ordinal)))
@@ -2974,10 +2986,12 @@ public sealed class IslandShell
             var rowY = top + 68 + i * 42;
             var row = new SKRect(left + 8, rowY, left + width - 8, rowY + 36);
             var hovering = row.Contains(new SKPoint((float)_cursorX, (float)_cursorY));
-            if (hovering)
+            var pressed = IsPressed(row);
+            if (hovering || pressed)
             {
                 AnyHoverButton = true;
                 FillRound(canvas, row.Left, row.Top, row.Width, row.Height, 8, ShellUi.Fade(ShellUi.CardHover, 0.6f));
+                if (pressed) FillRound(canvas, row.Left, row.Top, row.Width, row.Height, 8, PressVeil);
             }
             // An unread row is marked by a dot, not only by its title being
             // brighter: colour alone is not a reliable reading of "new".
@@ -3137,10 +3151,14 @@ public sealed class IslandShell
         var prevCell = new SKRect(playCell.Left - cellWidth, playCell.Top, playCell.Left, playCell.Bottom);
         DrawTransportButton(canvas, prevCell, "\uE892", MediaPrevRequested);
         DrawTransportButton(canvas, nextCell, "\uE893", MediaNextRequested);
-        if (playCell.Contains(new SKPoint((float)_cursorX, (float)_cursorY))) AnyHoverButton = true;
+        var playHovering = playCell.Contains(new SKPoint((float)_cursorX, (float)_cursorY));
+        if (playHovering) AnyHoverButton = true;
         var pressed = IsPressed(playCell);
-        ShellUi.FillCircle(canvas, playCell.MidX, transportCy, pressed ? 13f : 14f,
-            ShellUi.Fade(ShellUi.Accent, 0.95));
+        // The primary action grows a touch under the pointer; it was the one
+        // control on this card that gave no hover answer at all.
+        ShellUi.FillCircle(canvas, playCell.MidX, transportCy,
+            pressed ? 13f : playHovering ? 15f : 14f,
+            ShellUi.Fade(ShellUi.Accent, playHovering || pressed ? 1 : 0.95));
         if (pressed) ShellUi.FillCircle(canvas, playCell.MidX, transportCy, 13f, PressVeil);
         ShellUi.DrawGlyph(canvas, media.Playing ? "\uE769" : "\uE768", playCell.MidX, transportCy,
             pressed ? 12f : 12.5f, ShellUi.OnAccent);
@@ -3198,14 +3216,18 @@ public sealed class IslandShell
         var controlsY = top + 145;
         var center = left + width / 2;
         DrawIconButton(canvas, center - 42, controlsY, "\uE892", MediaPrevRequested);
-        ShellUi.FillCircle(canvas, center, controlsY, 17, ShellUi.Fade(ShellUi.Accent, 0.92));
+        var playIn = Math.Abs(_cursorX - center) <= 20 && Math.Abs(_cursorY - controlsY) <= 20;
+        var playDown = IsPressed(new SKRect(center - 20, controlsY - 20, center + 20, controlsY + 20));
+        if (playIn) AnyHoverButton = true;
+        ShellUi.FillCircle(canvas, center, controlsY, playDown ? 16f : playIn ? 18f : 17f,
+            ShellUi.Fade(ShellUi.Accent, playIn || playDown ? 1 : 0.92));
         ShellUi.DrawGlyph(canvas, media.Playing ? "\uE769" : "\uE768", center, controlsY, 15, ShellUi.OnAccent);
         RegisterButton(new SKRect(center - 20, controlsY - 20, center + 20, controlsY + 20),
             MediaPlayPauseRequested);
         DrawIconButton(canvas, center + 42, controlsY, "\uE893", MediaNextRequested);
 
         var volumeCy = top + 177;
-        DrawIconButton(canvas, left + 24, volumeCy, _mediaVolumeMuted ? "\uE767" : "\uE74F",
+        DrawIconButton(canvas, left + 24, volumeCy, VolumeGlyph.For(_mediaVolumeMuted),
             _mediaVolumeAvailable ? VolumeMuteRequested : null);
         var volumeLevel = Math.Clamp(_volumePreview ?? _mediaVolumeLevel, 0f, 1f);
         var volumeLabel = _mediaVolumeMuted ? "Muted" : $"{Math.Round(volumeLevel * 100)}%";
@@ -3409,9 +3431,18 @@ public sealed class IslandShell
         var right = left + width;
         var snapshot = Weather;
         var fahrenheit = TemperatureFormatter.UsesFahrenheit(settings.General.WeatherTemperatureUnit);
+        // The whole card opens the location editor, like Notes and the
+        // calendar: a card that lifts under the pointer has to be a target
+        // wherever the pointer lands on it. Registered before the chip so the
+        // chip keeps its own, narrower action.
+        void RegisterBodyTarget() =>
+            RegisterButton(new SKRect(left + 6, top + 30, left + width - 6, top + 102),
+                WeatherEditRequested);
+
         if (snapshot is null && !config.HasLocation)
         {
             TextKit.Draw(canvas, "No location set yet.", x, top + 38, 11.5f, ShellUi.Fade(ShellUi.Muted, 0.95f));
+            RegisterBodyTarget();
             var chip = ChipRight(canvas, "set location", right - 16, top + 88, false);
             RegisterButton(chip, WeatherEditRequested);
             return;
@@ -3420,6 +3451,7 @@ public sealed class IslandShell
         {
             TextKit.Draw(canvas, ShellUi.Ellipsize($"Loading weather for {config.City}\u2026", width - 40, 11.5f, TextKit.Regular),
                 x, top + 44, 11.5f, ShellUi.Fade(ShellUi.Muted, 1));
+            RegisterBodyTarget();
             return;
         }
 
@@ -3447,11 +3479,13 @@ public sealed class IslandShell
             x, top + 96, 9f,
             ShellUi.Fade(rainStatus.Length > 0 ? ShellUi.Accent : ShellUi.Muted, 0.95f),
             TextKit.Monospace, tracking: 0.4f);
+        RegisterBodyTarget();
     }
 
     private void DrawLauncherWidget(SKCanvas canvas, float left, float top, float width, WinotchSettings settings)
     {
-        var apps = settings.Widgets.LauncherApps.Take(12).ToList();
+        var apps = settings.Widgets.LauncherApps.Take(PanelLayout.LauncherMaxApps).ToList();
+        var extra = settings.Widgets.LauncherApps.Count - apps.Count;
         if (apps.Count == 0)
         {
             // Keep the hint clear of the "add apps" chip that shares its
@@ -3515,6 +3549,32 @@ public sealed class IslandShell
                 centerX, centerY + 15, 9.5f,
                 hovering ? ShellUi.Text : ShellUi.Fade(ShellUi.Muted, 1));
             RegisterButton(tile, () => LaunchAppRequested?.Invoke(app));
+        }
+
+        // The grid holds twelve; a thirteenth app used to vanish with no hint.
+        // A quiet +N tile in the next slot opens the editor where the rest of
+        // the list actually lives.
+        if (extra > 0)
+        {
+            var slot = apps.Count;
+            var centerX = left + 14 + slot % columns * tileWidth + tileWidth / 2;
+            var centerY = gridY + slot / columns * 58 + tileHeight / 2;
+            var tile = new SKRect(centerX - tileWidth / 2 + 2, centerY - tileHeight / 2,
+                centerX + tileWidth / 2 - 2, centerY + tileHeight / 2);
+            var hovering = tile.Contains(new SKPoint((float)_cursorX, (float)_cursorY));
+            var pressed = IsPressed(tile);
+            if (hovering || pressed)
+            {
+                AnyHoverButton = true;
+                FillRound(canvas, tile.Left, tile.Top, tile.Width, tile.Height, 11,
+                    hovering ? ShellUi.CardHover : ShellUi.Fade(ShellUi.CardHover, 0.65f));
+                if (pressed) FillRound(canvas, tile.Left, tile.Top, tile.Width, tile.Height, 11, PressVeil);
+            }
+            TextKit.DrawCentered(canvas, $"+{extra}", centerX, centerY - 8, 13f,
+                hovering ? ShellUi.Text : ShellUi.Fade(ShellUi.Text, 0.9f), TextKit.Semibold);
+            TextKit.DrawCentered(canvas, "more", centerX, centerY + 12, 9f,
+                hovering ? ShellUi.Text : ShellUi.Fade(ShellUi.Muted, 1), TextKit.Regular);
+            RegisterButton(tile, LauncherEditRequested);
         }
     }
 
@@ -3670,6 +3730,14 @@ public sealed class IslandShell
     {
         if (_cardAnim.TryGetValue(id, out var anim))
         {
+            // A card sliding between slots is exactly the travelling motion
+            // Windows' "Animation effects" switch asks us not to draw. The new
+            // order still appears instantly.
+            if (IslandMotion.ReducedMotion)
+            {
+                _cardAnim.Remove(id);
+                return top;
+            }
             var t = Math.Clamp((DateTime.UtcNow - anim.At).TotalSeconds / 0.28, 0, 1);
             if (t >= 1)
             {
@@ -3867,10 +3935,12 @@ public sealed class IslandShell
     {
         var row = new SKRect(left + 6, rowY, right - 6, rowY + 32);
         var hovering = row.Contains(new SKPoint((float)_cursorX, (float)_cursorY));
-        if (hovering)
+        var pressed = IsPressed(row);
+        if (hovering || pressed)
         {
             AnyHoverButton = true;
             FillRound(canvas, row.Left, row.Top, row.Width, row.Height, 8, ShellUi.Fade(ShellUi.CardHover, 0.65f));
+            if (pressed) FillRound(canvas, row.Left, row.Top, row.Width, row.Height, 8, PressVeil);
         }
 
         var chipX = left + 10;
@@ -4229,7 +4299,7 @@ public sealed class IslandShell
         var available = _mediaVolumeAvailable;
         var level = Math.Clamp(_volumePreview ?? _mediaVolumeLevel, 0f, 1f);
 
-        DrawIconButton(canvas, left + 16, cy, muted ? "\uE767" : "\uE74F",
+        DrawIconButton(canvas, left + 16, cy, VolumeGlyph.For(muted),
             available ? VolumeMuteRequested : null);
 
         var label = muted ? "Muted" : $"{Math.Round(level * 100)}%";
@@ -4322,6 +4392,10 @@ public sealed class IslandShell
     public void BeginVolumeDrag(double xDip, double yDip)
     {
         _volumePreview = RatioIn(_mediaVolumeRectScreen, xDip);
+        // One refresh per gesture, before the first value is applied: the
+        // endpoint may have changed since the card was drawn, but reacquiring
+        // it on every mouse-move event would be wasteful.
+        VolumeDragStarted?.Invoke();
         if (_volumePreview is { } level) VolumeChangedRequested?.Invoke(level);
         MarkDataDirty();
     }
@@ -4337,6 +4411,10 @@ public sealed class IslandShell
     public void EndVolumeDrag()
     {
         _volumePreview = null;
+        // Push the endpoint's committed level once, on release. Doing it on
+        // every mouse-move would read COM for each pixel of the drag; the
+        // preview already draws the target while the gesture is live.
+        VolumeDragEnded?.Invoke();
         MarkDataDirty();
     }
 

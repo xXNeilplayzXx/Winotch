@@ -1,6 +1,7 @@
 using System.IO;
 using System.Reflection;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
@@ -31,6 +32,10 @@ public partial class SettingsWindow : Window
     /// and written back on every toggle, so closing and reopening the window
     /// doesn't fold away what the user had unfolded.</summary>
     private readonly HashSet<string> _openSections;
+
+    /// <summary>The display this window was opened on, so a monitor profile or
+    /// a brightness preview describes the pill you are looking at.</summary>
+    public string? MonitorDeviceName => _monitorDeviceName;
 
     /// <summary>True while a WPF slider owns the mouse for an active drag. A
     /// settings refresh must not replace the slider until the drag completes.</summary>
@@ -70,6 +75,9 @@ public partial class SettingsWindow : Window
         VersionText.Text = AssemblyVersion();
         _smoothScroll = new SmoothScroll(ContentScroll);
         ContentScroll.ScrollChanged += (_, _) => UpdateScrollEdge();
+        NavRail.PreviewKeyDown += OnRailKeyDown;
+        NavRail.PreviewKeyUp += OnRailKeyUp;
+        PreviewKeyDown += OnWindowKeyDown;
         BuildSections();
         // The rail opens on the section last used; a stale id in the saved list
         // falls back to the first section.
@@ -80,6 +88,15 @@ public partial class SettingsWindow : Window
             remember: false);
         BuildFooterActions();
         AnimateOpen();
+        // Keyboard users land on the section they left, so Tab continues through
+        // the page from the index instead of starting over at the window chrome.
+        Loaded += (_, _) =>
+        {
+            if (_activeSection is not null && _navItems.TryGetValue(_activeSection, out var active))
+            {
+                active.Button.Focus();
+            }
+        };
         _settings.Changed += OnSettingsChanged;
         Closed += (_, _) => _settings.Changed -= OnSettingsChanged;
     }
@@ -191,7 +208,7 @@ public partial class SettingsWindow : Window
         // answering late).
         if (_brightnessSub is not null)
         {
-            _brightnessSub.Text = BrightnessSubtitle(ScopedSettings.Features.BrightnessHudEnabled);
+            _brightnessSub.Text = BrightnessSubtitle(_settings.Current.Features.BrightnessHudEnabled);
         }
         SetBrush("NotchPanel", theme.WpfPanelTop);
         SetBrush("NotchPanelRaised", theme.WpfCard);
@@ -274,6 +291,15 @@ public partial class SettingsWindow : Window
                 : updated;
         });
     }
+
+    /// <summary>The HUD switches are process-wide: the keyboard hook claims
+    /// volume keys for every window and the brightness mirror has one reading,
+    /// so their consumers read the global FeatureSettings. Saving them into a
+    /// monitor profile (as the generic path does) left the switch visibly on
+    /// while the HUD kept reading a different, unchanged value. These write
+    /// global even when per-monitor profiles are enabled.</summary>
+    private void UpdateGlobalFeatures(Func<FeatureSettings, FeatureSettings> change) =>
+        _settings.Update(current => current with { Features = change(current.Features) });
 
     private static WinotchSettings Scoped(WinotchSettings current, string deviceName,
         Func<WinotchSettings, WinotchSettings> change)
@@ -498,15 +524,22 @@ public partial class SettingsWindow : Window
                 "Show the pill with Done / Reset buttons so you can reposition it", _enterDragMode));
         }
         pillRows.Add(MakeToggleRow("Volume keys", "Take the volume keys over so the pill shows the level instead of Windows' OSD",
-            s.Features.VolumeHudEnabled,
-            v => UpdateSettings(x => x with { Features = x.Features with { VolumeHudEnabled = v } })));
-        pillRows.Add(MakeToggleRow("Brightness on the pill", BrightnessSubtitle(s.Features.BrightnessHudEnabled),
-            s.Features.BrightnessHudEnabled,
-            v => UpdateSettings(x => x with { Features = x.Features with { BrightnessHudEnabled = v } }),
+            _settings.Current.Features.VolumeHudEnabled,
+            v => UpdateGlobalFeatures(f => f with { VolumeHudEnabled = v })));
+        pillRows.Add(MakeToggleRow("Brightness on the pill", BrightnessSubtitle(_settings.Current.Features.BrightnessHudEnabled),
+            _settings.Current.Features.BrightnessHudEnabled,
+            v =>
+            {
+                UpdateGlobalFeatures(f => f with { BrightnessHudEnabled = v });
+                if (_brightnessSub is not null)
+                {
+                    _brightnessSub.Text = BrightnessSubtitle(v);
+                }
+            },
             sub => _brightnessSub = sub));
         pillRows.Add(MakeToggleRow("Media key feedback", "Show the track on the pill when you press play / pause / next",
-            s.Features.MediaHudEnabled,
-            v => UpdateSettings(x => x with { Features = x.Features with { MediaHudEnabled = v } })));
+            _settings.Current.Features.MediaHudEnabled,
+            v => UpdateGlobalFeatures(f => f with { MediaHudEnabled = v })));
         pillRows.Insert(1, MakeSizeControl(s.Appearance));
         pillRows.Insert(0, MakeChoiceRow("Position", "Notch tucks into the top edge; Island floats below it",
             new[] { ("notch", "Notch"), ("island", "Island") },
@@ -531,8 +564,8 @@ public partial class SettingsWindow : Window
                 s.Features.ShowMediaOnPill,
                 v => UpdateSettings(x => x with { Features = x.Features with { ShowMediaOnPill = v } })),
             MakeToggleRow("Media key feedback", "Show feedback when media keys are pressed",
-                s.Features.MediaHudEnabled,
-                v => UpdateSettings(x => x with { Features = x.Features with { MediaHudEnabled = v } })),
+                _settings.Current.Features.MediaHudEnabled,
+                v => UpdateGlobalFeatures(f => f with { MediaHudEnabled = v })),
             MakeToggleRow("Focus timer on the pill", "Show the active timer on the pill",
                 s.Features.ShowFocusOnPill,
                 v => UpdateSettings(x => x with { Features = x.Features with { ShowFocusOnPill = v } })));
@@ -683,9 +716,10 @@ public partial class SettingsWindow : Window
     private string? _activeSection;
     private int _sectionIndex;
 
-    /// <summary>The three parts of a rail row that change together when the
-    /// section is selected: the chrome, the printed index and the name.</summary>
-    private sealed record NavEntry(Border Root, TextBlock Number, TextBlock Label);
+    /// <summary>The parts of a rail row that change together when the section
+    /// is selected: the chrome, the printed index, the name, and the real button
+    /// that carries the tab stop, activation and automation identity.</summary>
+    private sealed record NavEntry(Border Root, TextBlock Number, TextBlock Label, Button Button);
 
     private SmoothScroll? _smoothScroll;
 
@@ -701,13 +735,56 @@ public partial class SettingsWindow : Window
     {
         var section = _activeSection;
         var offset = ContentScroll.VerticalOffset;
+        // The rebuild destroys every control in the sheet, including whatever
+        // had keyboard focus. Remember the focused control's automation name
+        // so the new copy can take focus; a theme or accent change must not
+        // pull the keyboard back to the index. If focus was in the rail, the
+        // active section is the right place to land.
+        var railHadFocus = NavRail.IsKeyboardFocusWithin;
+        var focusedName = Keyboard.FocusedElement is FrameworkElement focused
+            ? AutomationProperties.GetName(focused)
+            : "";
         _smoothScroll?.Cancel();
 
         ClearSections();
         BuildSections();
-        if (section is not null) SelectSection(section, remember: false);
+        // A rebuild is not a navigation: do not replay the pane entrance under
+        // the user while they are changing a setting.
+        if (section is not null) SelectSection(section, remember: false, animate: false);
+
+        if (!string.IsNullOrWhiteSpace(focusedName) && section is not null &&
+            _panes.TryGetValue(section, out var pane) &&
+            FindByAutomationName(pane, focusedName) is { } target)
+        {
+            target.Focus();
+        }
+        else if (railHadFocus && section is not null && _navItems.TryGetValue(section, out var active))
+        {
+            active.Button.Focus();
+        }
 
         RestoreScroll(offset);
+    }
+
+    /// <summary>Find the rebuilt copy of a focused control by the name it
+    /// already announces, so a palette change keeps the keyboard on the swatch
+    /// or toggle that caused it rather than jumping to the index.</summary>
+    private static FrameworkElement? FindByAutomationName(DependencyObject root, string name)
+    {
+        if (root is FrameworkElement element &&
+            string.Equals(AutomationProperties.GetName(element), name, StringComparison.Ordinal))
+        {
+            return element;
+        }
+        var count = VisualTreeHelper.GetChildrenCount(root);
+        for (var i = 0; i < count; i++)
+        {
+            if (FindByAutomationName(VisualTreeHelper.GetChild(root, i), name) is { } found)
+            {
+                return found;
+            }
+        }
+        return null;
     }
 
     /// <summary>Put the pane back where it was. Deferred to Loaded priority, by
@@ -867,22 +944,75 @@ public partial class SettingsWindow : Window
         {
             if (_activeSection != id) item.Background = Brushes.Transparent;
         };
-        item.MouseLeftButtonUp += (_, _) =>
+        // The printed row is the look; the wrapper is the button. Tab now walks
+        // the index, Space / Enter opens the section, and a screen reader hears
+        // "01 Basics, button" instead of silence.
+        var button = AccessibleButton.Wrap(item, () => ActivateSection(id), $"{index:00} {title}");
+        button.Tag = id;
+        NavRail.Children.Add(button);
+        _navItems[id] = new NavEntry(item, number, label, button);
+    }
+
+    /// <summary>Open a section from the index. One path for the pointer and the
+    /// keyboard, so the two cannot disagree about cancelling a wheel glide or
+    /// starting at the top of the new page.</summary>
+    private void ActivateSection(string id, bool remember = true, bool animate = true)
+    {
+        SelectSection(id, remember, animate);
+        // A wheel glide still running would drag the new pane back down.
+        _smoothScroll?.Cancel();
+        ContentScroll.ScrollToTop();
+    }
+
+    /// <summary>Escape closes the sheet, like any dialog. A combo box keeps its
+    /// own Escape: there it closes the drop-down rather than the window.</summary>
+    private void OnWindowKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Escape) return;
+        if (Keyboard.FocusedElement is ComboBox { IsDropDownOpen: true } or ComboBoxItem) return;
+        Close();
+        e.Handled = true;
+    }
+
+    /// <summary>Arrow / Home / End roaming for the index, the way a contents
+    /// list behaves. Focus and selection move together, so arrowing through the
+    /// manual reads each page without reaching for Enter.</summary>
+    private void OnRailKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key is not (Key.Up or Key.Down or Key.Home or Key.End)) return;
+        var buttons = NavRail.Children.OfType<Button>().Where(b => b.IsVisible).ToList();
+        if (buttons.Count == 0) return;
+        var focused = buttons.FindIndex(b => b.IsKeyboardFocused);
+        var next = e.Key switch
         {
-            SelectSection(id, remember: true);
-            // A wheel glide still running would drag the new pane back down.
-            _smoothScroll?.Cancel();
-            ContentScroll.ScrollToTop();
+            Key.Home => 0,
+            Key.End => buttons.Count - 1,
+            Key.Up => focused <= 0 ? buttons.Count - 1 : focused - 1,
+            _ => focused < 0 || focused == buttons.Count - 1 ? 0 : focused + 1,
         };
-        NavRail.Children.Add(item);
-        _navItems[id] = new NavEntry(item, number, label);
+        buttons[next].Focus();
+        // A held arrow repeats thirty times a second; each repeat paints and
+        // selects, but the settings file is written once, on key release, and
+        // keyboard navigation does not replay the pane entrance.
+        if (buttons[next].Tag is string id) ActivateSection(id, remember: false, animate: false);
+        e.Handled = true;
+    }
+
+    /// <summary>Persist the section the keyboard landed on. Key-down only
+    /// paints, so holding an arrow cannot rewrite the settings file on every
+    /// repeat; the last section still survives reopening.</summary>
+    private void OnRailKeyUp(object sender, KeyEventArgs e)
+    {
+        if (e.Key is not (Key.Up or Key.Down or Key.Home or Key.End)) return;
+        if (_activeSection is not null) RememberSection(_activeSection, open: true);
+        e.Handled = true;
     }
 
     /// <summary>Swap the page and move the ink. The active entry inverts to the
     /// theme's text colour with the panel colour for its type; the pane follows
     /// with an 8px rise and a short fade, so the new page arrives from below
     /// instead of snapping into place.</summary>
-    private void SelectSection(string id, bool remember)
+    private void SelectSection(string id, bool remember, bool animate = true)
     {
         if (!_panes.ContainsKey(id)) return;
         _activeSection = id;
@@ -904,13 +1034,16 @@ public partial class SettingsWindow : Window
             entry.Label.FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal;
             entry.Number.Foreground = active ? paper : muted;
             entry.Number.Opacity = active ? 0.55 : 1;
+            AccessibleButton.SetSelected(entry.Button, active);
+            // One Tab stop for the whole index; arrows still reach the rest.
+            entry.Button.IsTabStop = active;
         }
 
         var pane = _panes[id];
         var shift = pane.RenderTransform as TranslateTransform;
         pane.BeginAnimation(UIElement.OpacityProperty, null);
         shift?.BeginAnimation(TranslateTransform.YProperty, null);
-        if (SystemParameters.ClientAreaAnimation && IsLoaded && shift is not null)
+        if (animate && SystemParameters.ClientAreaAnimation && IsLoaded && shift is not null)
         {
             pane.Opacity = 0;
             shift.Y = 8;
@@ -1004,6 +1137,9 @@ public partial class SettingsWindow : Window
             HorizontalAlignment = HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Center,
         };
+        // The label is a sibling TextBlock, not the toggle's Content, so without
+        // this a screen reader announces an unnamed check box on every row.
+        AutomationProperties.SetName(toggle, label);
         toggle.Checked += (_, _) => onChanged(true);
         toggle.Unchecked += (_, _) => onChanged(false);
 
@@ -1012,14 +1148,26 @@ public partial class SettingsWindow : Window
         grid.Children.Add(text);
         grid.Children.Add(toggle);
 
-        return new Border
+        var row = new Border
         {
             Child = grid,
             Padding = new Thickness(16, 12, 14, 12),
             Margin = new Thickness(2, 1, 2, 1),
             CornerRadius = new CornerRadius(12),
             Style = RowHoverStyle,
+            Cursor = Cursors.Hand,
         };
+        // The row is the switch's label, so clicking its words should flip it,
+        // not only the 46px control. The switch handles its own press; the row
+        // acts only when the pointer is outside it, which also avoids a
+        // double toggle from one click.
+        row.MouseLeftButtonUp += (_, e) =>
+        {
+            if (toggle.IsMouseOver) return;
+            toggle.IsChecked = toggle.IsChecked != true;
+            e.Handled = true;
+        };
+        return row;
     }
 
     // --------------------------------------------------------------- rows
@@ -1028,43 +1176,7 @@ public partial class SettingsWindow : Window
     /// this from <c>IsPressed</c>; these are Borders and panels with no such
     /// state, so the surface compresses on press and eases back on release — or
     /// when the pointer leaves, which is the cancel gesture.</summary>
-    private static void PressScale(UIElement element)
-    {
-        // Compress the row instead of fading it. Dimming the whole element
-        // dims its label too, which reads as "disabled" for as long as the
-        // button is held. 3% is enough movement to feel heard at list size.
-        var scale = new ScaleTransform(1, 1);
-        element.RenderTransform = scale;
-        element.RenderTransformOrigin = new Point(0.5, 0.5);
-
-        void Press()
-        {
-            // Cancel any release still running, so a quick second press starts
-            // from full size instead of inheriting the easing mid-flight.
-            scale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
-            scale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
-            var amount = SystemParameters.ClientAreaAnimation ? 0.97 : 1.0;
-            scale.ScaleX = amount;
-            scale.ScaleY = amount;
-        }
-
-        // Press is instant (feedback has to land with the pointer); release is
-        // eased. 140ms sits in the middle of the 100–160ms press band; with a
-        // 3% move, a shorter curve would read as a twitch rather than a spring.
-        void Release()
-        {
-            if (!SystemParameters.ClientAreaAnimation) return;
-            var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
-            scale.BeginAnimation(ScaleTransform.ScaleXProperty,
-                new DoubleAnimation(1, TimeSpan.FromMilliseconds(140)) { EasingFunction = ease });
-            scale.BeginAnimation(ScaleTransform.ScaleYProperty,
-                new DoubleAnimation(1, TimeSpan.FromMilliseconds(140)) { EasingFunction = ease });
-        }
-
-        element.PreviewMouseLeftButtonDown += (_, _) => Press();
-        element.PreviewMouseLeftButtonUp += (_, _) => Release();
-        element.MouseLeave += (_, _) => Release();
-    }
+    private static void PressScale(UIElement element) => AccessibleButton.PressScale(element);
 
     /// <summary>A segmented control's tray: one inset well holding the chips,
     /// so a row of options reads as one choice instead of a row of buttons. The
@@ -1238,6 +1350,7 @@ public partial class SettingsWindow : Window
         };
         var chips = new List<Border>();
         var chipLabels = new List<TextBlock>();
+        var chipButtons = new List<Button>();
         Border mapCard = null!;
 
         void Paint()
@@ -1251,10 +1364,33 @@ public partial class SettingsWindow : Window
                 chipLabels[i].Foreground = selected
                     ? (Brush)FindResource("NotchOnAccent")
                     : (Brush)FindResource("NotchText");
+                AccessibleButton.SetSelected(chipButtons[i], selected);
             }
             if (mapCard is not null)
             {
                 mapCard.Visibility = mode == DisplayMode.Named ? Visibility.Visible : Visibility.Collapsed;
+                PaintMapSelection();
+            }
+        }
+
+        // The map is a second view of the same choice. When the mode chips
+        // clear the named display, the plan of the desk has to clear with them,
+        // or reopening Specific… shows a monitor that is no longer the target.
+        void PaintMapSelection()
+        {
+            if (mapCard?.Child is not Grid map) return;
+            foreach (var entry in map.Children.OfType<Button>())
+            {
+                var selected = mode == DisplayMode.Named && entry.Tag is string name &&
+                               string.Equals(name, device, StringComparison.OrdinalIgnoreCase);
+                if (entry.Content is Border border)
+                {
+                    border.BorderBrush = selected
+                        ? (Brush)FindResource("NotchAccent")
+                        : (Brush)FindResource("NotchStroke");
+                    border.BorderThickness = new Thickness(selected ? 2 : 1);
+                }
+                AccessibleButton.SetSelected(entry, selected);
             }
         }
 
@@ -1274,7 +1410,7 @@ public partial class SettingsWindow : Window
             };
             PressScale(chip);
             HoverChip(chip, () => mode == value);
-            chip.MouseLeftButtonUp += (_, _) =>
+            var button = AccessibleButton.Wrap(chip, () =>
             {
                 mode = value;
                 if (value != DisplayMode.Named)
@@ -1287,14 +1423,15 @@ public partial class SettingsWindow : Window
                     UpdateAppearance(x => x with { Display = value });
                 }
                 Paint();
-            };
+            }, labelText);
             chips.Add(chip);
             chipLabels.Add(text);
-            wrap.Children.Add(chip);
+            chipButtons.Add(button);
+            wrap.Children.Add(button);
         }
         stack.Children.Add(track);
 
-        mapCard = BuildDisplayMap(device,
+        mapCard = BuildDisplayMap(
             picked =>
             {
                 mode = DisplayMode.Named;
@@ -1308,7 +1445,7 @@ public partial class SettingsWindow : Window
         return MakeSettingRow("Display", "All monitors spawns one island per screen", stack);
     }
 
-    private static Border BuildDisplayMap(string selectedDevice, Action<string> onPicked)
+    private static Border BuildDisplayMap(Action<string> onPicked)
     {
         var monitors = MonitorTargeting.CaptureScreens();
         var map = new Grid
@@ -1346,10 +1483,9 @@ public partial class SettingsWindow : Window
                     Width = width,
                     Height = height,
                     Background = (Brush)Application.Current.Resources["NotchPanelHover"],
-                    BorderBrush = string.Equals(selectedDevice, monitor.DeviceName, StringComparison.OrdinalIgnoreCase)
-                        ? (Brush)Application.Current.Resources["NotchAccent"]
-                        : (Brush)Application.Current.Resources["NotchStroke"],
-                    BorderThickness = new Thickness(string.Equals(selectedDevice, monitor.DeviceName, StringComparison.OrdinalIgnoreCase) ? 2 : 1),
+                    // Selection is painted in one place, after the map is built.
+                    BorderBrush = (Brush)Application.Current.Resources["NotchStroke"],
+                    BorderThickness = new Thickness(1),
                     CornerRadius = new CornerRadius(6),
                     Margin = new Thickness((monitor.Bounds.Left - minX) * scale, (monitor.Bounds.Top - minY) * scale, 0, 0),
                     HorizontalAlignment = HorizontalAlignment.Left,
@@ -1367,8 +1503,11 @@ public partial class SettingsWindow : Window
                 };
                 var deviceName = monitor.DeviceName;
                 PressScale(button);
-                button.MouseLeftButtonUp += (_, _) => onPicked(deviceName);
-                map.Children.Add(button);
+                // One selection path: the pick updates the mode/device state and
+                // repaints, and the repaint owns every tile's border and status.
+                var wrapper = AccessibleButton.Wrap(button, () => onPicked(deviceName), name);
+                wrapper.Tag = deviceName;
+                map.Children.Add(wrapper);
             }
         }
 
@@ -1392,6 +1531,7 @@ public partial class SettingsWindow : Window
         var stack = new StackPanel();
         var chips = new List<Border>();
         var chipLabels = new List<TextBlock>();
+        var presetButtons = new List<Button>();
         var syncingSliders = false;
 
         var presetOptions = new[] { ("", "Auto") }
@@ -1426,6 +1566,7 @@ public partial class SettingsWindow : Window
                 chipLabels[i].Foreground = selected
                     ? (Brush)FindResource("NotchOnAccent")
                     : (Brush)FindResource("NotchText");
+                AccessibleButton.SetSelected(presetButtons[i], selected);
             }
         }
 
@@ -1483,10 +1624,11 @@ public partial class SettingsWindow : Window
             };
             PressScale(chip);
             HoverChip(chip, () => string.Equals(id, presetId, StringComparison.OrdinalIgnoreCase));
-            chip.MouseLeftButtonUp += (_, _) => ApplyPreset(id);
             chips.Add(chip);
             chipLabels.Add(text);
-            wrap.Children.Add(chip);
+            var presetButton = AccessibleButton.Wrap(chip, () => ApplyPreset(id), label);
+            presetButtons.Add(presetButton);
+            wrap.Children.Add(presetButton);
         }
         PaintChips();
         stack.Children.Add(track);
@@ -1552,6 +1694,7 @@ public partial class SettingsWindow : Window
     {
         slider.Style = (Style)FindResource("NotchSlider");
         slider.IsMoveToPointEnabled = true;
+        AutomationProperties.SetName(slider, label);
         valueText.FontFamily = (FontFamily)FindResource("NotchMonoFont");
         valueText.FontSize = 10.5;
         valueText.Foreground = (Brush)FindResource("NotchText");
@@ -1586,7 +1729,18 @@ public partial class SettingsWindow : Window
         var button = DialogUi.Button(label);
         button.HorizontalAlignment = HorizontalAlignment.Right;
         button.Click += (_, _) => onClick();
-        return MakeInlineRow(label, sub, button, VerticalAlignment.Center);
+        var row = MakeInlineRow(label, sub, button, VerticalAlignment.Center);
+        // The row carries a hover fill, so it has to be the target the fill
+        // promises. The button marks its own press handled; this only fires for
+        // the label side.
+        row.Cursor = Cursors.Hand;
+        row.MouseLeftButtonUp += (_, e) =>
+        {
+            if (button.IsMouseOver) return;
+            onClick();
+            e.Handled = true;
+        };
+        return row;
     }
 
     private Border MakeTextBoxRow(string label, string sub, string initial, Action<string> onChanged)
@@ -1599,6 +1753,7 @@ public partial class SettingsWindow : Window
             MinHeight = 34,
             VerticalContentAlignment = VerticalAlignment.Center,
         };
+        AutomationProperties.SetName(box, label);
         box.KeyDown += (_, e) =>
         {
             if (e.Key == Key.Enter) onChanged(box.Text.Trim());
@@ -1636,6 +1791,7 @@ public partial class SettingsWindow : Window
         var track = SegmentedTrack(wrap);
         var chips = new List<Border>();
         var labels = new List<TextBlock>();
+        var buttons = new List<Button>();
 
         void Paint()
         {
@@ -1648,6 +1804,7 @@ public partial class SettingsWindow : Window
                 labels[i].Foreground = selected
                     ? (Brush)FindResource("NotchOnAccent")
                     : (Brush)FindResource("NotchText");
+                AccessibleButton.SetSelected(buttons[i], selected);
             }
         }
 
@@ -1683,15 +1840,16 @@ public partial class SettingsWindow : Window
             };
             PressScale(chip);
             HoverChip(chip, () => string.Equals(value, current, StringComparison.OrdinalIgnoreCase));
-            chip.MouseLeftButtonUp += (_, _) =>
+            chips.Add(chip);
+            labels.Add(text);
+            var button = AccessibleButton.Wrap(chip, () =>
             {
                 current = value;
                 onChanged(value);
                 Paint();
-            };
-            chips.Add(chip);
-            labels.Add(text);
-            wrap.Children.Add(chip);
+            }, optionLabel);
+            buttons.Add(button);
+            wrap.Children.Add(button);
         }
         Paint();
 
@@ -1713,6 +1871,7 @@ public partial class SettingsWindow : Window
         var tiles = new List<Border>();
         var clockTexts = new List<TextBlock>();
         var nameTexts = new List<TextBlock>();
+        var tileButtons = new List<Button>();
         var current = appearance.Font;
 
         void Paint()
@@ -1730,6 +1889,7 @@ public partial class SettingsWindow : Window
                     ? (Brush)FindResource("NotchOnAccent")
                     : (Brush)FindResource("NotchMutedText");
                 nameTexts[i].Opacity = selected ? 0.62 : 1;
+                AccessibleButton.SetSelected(tileButtons[i], selected);
             }
         }
 
@@ -1769,16 +1929,17 @@ public partial class SettingsWindow : Window
             };
             var fontId = id;
             PressScale(tile);
-            tile.MouseLeftButtonUp += (_, _) =>
+            tiles.Add(tile);
+            clockTexts.Add(clockText);
+            nameTexts.Add(nameText);
+            var tileButton = AccessibleButton.Wrap(tile, () =>
             {
                 current = fontId;
                 UpdateAppearance(x => x with { Font = fontId });
                 Paint();
-            };
-            tiles.Add(tile);
-            clockTexts.Add(clockText);
-            nameTexts.Add(nameText);
-            wrap.Children.Add(tile);
+            }, $"{label} font");
+            tileButtons.Add(tileButton);
+            wrap.Children.Add(tileButton);
         }
         Paint();
         stack.Children.Add(wrap);
@@ -1806,6 +1967,7 @@ public partial class SettingsWindow : Window
             Style = (Style)FindResource("NotchCombo"),
             MaxDropDownHeight = 260,
         };
+        AutomationProperties.SetName(picker, "Font");
         foreach (var familyName in systemFonts)
         {
             picker.Items.Add(new FontOption(FontChoice.SystemId(familyName), familyName));
@@ -1895,6 +2057,7 @@ public partial class SettingsWindow : Window
     {
         var wrap = new WrapPanel { MaxWidth = 360 };
         var swatches = new List<Border>();
+        var swatchButtons = new List<Button>();
 
         void RefreshAccentSelection()
         {
@@ -1909,6 +2072,7 @@ public partial class SettingsWindow : Window
                     ? (Brush)FindResource("NotchText")
                     : (Brush)FindResource("NotchStroke");
                 swatches[i].BorderThickness = new Thickness(selected ? 2 : 1);
+                AccessibleButton.SetSelected(swatchButtons[i], selected);
             }
         }
 
@@ -1922,6 +2086,7 @@ public partial class SettingsWindow : Window
             Padding = new Thickness(8, 4, 8, 4),
             Margin = new Thickness(0, 2, 6, 6),
         };
+        AutomationProperties.SetName(hexBox, "Accent colour hex");
 
         // Follow Windows is a mode, not another swatch. Selecting a custom
         // colour has to clear it without firing the unchecked handler, which
@@ -1952,7 +2117,8 @@ public partial class SettingsWindow : Window
                 Cursor = Cursors.Hand,
             };
             PressScale(swatch);
-            swatch.MouseLeftButtonUp += (_, _) =>
+            swatches.Add(swatch);
+            var swatchButton = AccessibleButton.Wrap(swatch, () =>
             {
                 hexBox.Text = hex;
                 appearance = appearance with { AccentHex = hex };
@@ -1961,9 +2127,9 @@ public partial class SettingsWindow : Window
                 syncingFollow = false;
                 UpdateAppearance(x => x with { Accent = AccentMode.Custom, AccentHex = hex });
                 RefreshAccentSelection();
-            };
-            swatches.Add(swatch);
-            wrap.Children.Add(swatch);
+            }, $"Accent {hex}");
+            swatchButtons.Add(swatchButton);
+            wrap.Children.Add(swatchButton);
         }
         void ApplyHex()
         {

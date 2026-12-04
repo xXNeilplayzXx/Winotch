@@ -69,6 +69,18 @@ internal sealed class SmoothScroll
         _target = Math.Clamp(_target - e.Delta / 120.0 * NotchPixels, 0, _viewer.ScrollableHeight);
 
         e.Handled = true;
+
+        // Windows' "Animation effects" switch is the user's standing answer to
+        // travelling motion. A glide is exactly that, so with the switch off
+        // the pane lands on the notch immediately — the scroll still works,
+        // it just stops moving on its own.
+        if (!SystemParameters.ClientAreaAnimation)
+        {
+            Stop();
+            _viewer.ScrollToVerticalOffset(_target);
+            return;
+        }
+
         if (_gliding) return;
 
         _gliding = true;

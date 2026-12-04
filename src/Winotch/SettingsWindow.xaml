@@ -52,7 +52,9 @@
 
                 <ScrollViewer VerticalScrollBarVisibility="Hidden"
                               HorizontalScrollBarVisibility="Disabled">
-                    <StackPanel x:Name="NavRail" />
+                    <!-- The index is one tab stop, not one per section: Tab
+                         leaves the rail for the page, arrows walk the sections. -->
+                    <StackPanel x:Name="NavRail" KeyboardNavigation.TabNavigation="Once" />
                 </ScrollViewer>
             </DockPanel>
 

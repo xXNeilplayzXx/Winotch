@@ -1,8 +1,10 @@
 using System.Runtime.InteropServices;
+using Forms = System.Windows.Forms;
 
 namespace Winotch;
 
-/// <summary>Monitor brightness through DDC/CI (dxva2), read-only.
+/// <summary>Monitor brightness through DDC/CI (dxva2), read-only — one probe
+/// per display.
 ///
 /// Winotch mirrors brightness rather than claiming its keys: Windows defines no
 /// virtual key for brightness, and on most laptops the brightness keys are
@@ -11,26 +13,48 @@ namespace Winotch;
 /// instead means the HUD appears whenever brightness moves, whatever moved it,
 /// at the cost of the poll interval and of the maker's own OSD still showing.
 ///
-/// Null (the field is unavailable) is a normal outcome: virtual machines,
+/// A probe is one display: it is made for that screen's bounds and reads the
+/// middle of them, which MonitorFromPoint then names. It also checks that the
+/// point still belongs to that screen, so a display rearranged before the
+/// layout poll has rebuilt the probes can't have another screen's level
+/// reported as its own. One probe per display is what lets every screen be
+/// followed — a single probe pointed at the first pill only ever read that
+/// one monitor, so the others could never show a HUD.
+///
+/// Null (the level is unavailable) is a normal outcome: virtual machines,
 /// desktop monitors behind certain adapters and some internal panels don't
 /// answer DDC/CI at all.</summary>
-public static class BrightnessService
+public sealed class BrightnessService
 {
-    private const uint MonitorDefaultToPrimary = 1;
+    private const uint MonitorDefaultToNearest = 2;
 
-    private static readonly object Gate = new();
-    private static IntPtr _monitor;
-    private static uint _minimum;
-    private static uint _maximum;
+    private readonly object _gate = new();
+    private readonly System.Drawing.Rectangle _bounds;
+    private readonly System.Drawing.Point _point;
+    private IntPtr _monitor;
+    private uint _minimum;
+    private uint _maximum;
 
-    /// <summary>Brightness as 0..100, or null when the monitor won't report it.
-    /// A failed read drops the cached handle so the next call reopens it — the
-    /// display may have been unplugged or switched.</summary>
-    public static int? Level
+    public BrightnessService(MonitorSnapshot display)
+    {
+        _bounds = BoundsOf(display);
+        _point = new System.Drawing.Point(_bounds.Left + _bounds.Width / 2,
+            _bounds.Top + _bounds.Height / 2);
+    }
+
+    /// <summary>True while this is still the same display in the same place.
+    /// A screen that moved or changed resolution needs a fresh probe and a
+    /// fresh seed, because its answer is about a different area now.</summary>
+    public bool IsOn(MonitorSnapshot display) => BoundsOf(display) == _bounds;
+
+    /// <summary>Brightness as 0..100 for this display, or null when it won't
+    /// report it. A failed read also drops the handle, because the display
+    /// may have been unplugged or switched.</summary>
+    public int? Level
     {
         get
         {
-            lock (Gate)
+            lock (_gate)
             {
                 if (_monitor == IntPtr.Zero && !Open()) return null;
                 if (!GetMonitorBrightness(_monitor, out _minimum, out var current, out _maximum))
@@ -45,26 +69,38 @@ public static class BrightnessService
         }
     }
 
-    /// <summary>Drop the cached monitor handle (shutdown, or a display change).</summary>
-    public static void Release()
+    /// <summary>Drop the cached monitor handle (shutdown, or the display going
+    /// away). A DDC/CI read can be stuck inside the display driver for
+    /// seconds, and shutdown must not wait for it: if the lock is held, leave
+    /// the handle to the process teardown. If it is free, close normally.</summary>
+    public void Release()
     {
-        lock (Gate) Close();
+        if (!System.Threading.Monitor.TryEnter(_gate)) return;
+        try { Close(); }
+        finally { System.Threading.Monitor.Exit(_gate); }
     }
 
-    private static bool Open()
+    private bool Open()
     {
         try
         {
-            var hMonitor = MonitorFromPoint(new Point { X = 0, Y = 0 }, MonitorDefaultToPrimary);
+            // The point was the middle of this display when the probe was
+            // made. If the displays were rearranged and the layout poll has
+            // not rebuilt the probes yet, it can now sit over another screen,
+            // and reading that screen would report its level as this one's.
+            // A probe that can't find its own display reads nothing.
+            if (Forms.Screen.FromPoint(_point).Bounds != _bounds) return false;
+
+            var hMonitor = MonitorFromPoint(new Point { X = _point.X, Y = _point.Y }, MonitorDefaultToNearest);
             if (hMonitor == IntPtr.Zero) return false;
             if (!GetNumberOfPhysicalMonitorsFromHMONITOR(hMonitor, out var count) || count == 0) return false;
 
             var physical = new PhysicalMonitor[count];
             if (!GetPhysicalMonitorsFromHMONITOR(hMonitor, count, physical)) return false;
 
-            // The primary display's first physical monitor is the one the pill
-            // sits on; release the rest so the handles don't leak on multi-head
-            // setups.
+            // A head can expose more than one physical monitor; the first is
+            // the one Windows treats as this display. Release the rest so the
+            // handles don't leak on multi-head setups.
             _monitor = physical[0].Handle;
             for (var i = 1; i < physical.Length; i++) DestroyPhysicalMonitor(physical[i].Handle);
             return _monitor != IntPtr.Zero;
@@ -75,7 +111,10 @@ public static class BrightnessService
         }
     }
 
-    private static void Close()
+    private static System.Drawing.Rectangle BoundsOf(MonitorSnapshot display) =>
+        new(display.Bounds.Left, display.Bounds.Top, display.Bounds.Width, display.Bounds.Height);
+
+    private void Close()
     {
         var monitor = _monitor;
         _monitor = IntPtr.Zero;

@@ -69,13 +69,19 @@ internal static class InternalBrightness
         }
     }
 
-    /// <summary>Drop the cached WMI objects (shutdown).</summary>
+    /// <summary>Drop the cached WMI objects (shutdown). A query can be stuck
+    /// in WMI; don't block shutdown waiting for that lock.</summary>
     public static void Release()
     {
-        lock (Gate)
+        if (!System.Threading.Monitor.TryEnter(Gate)) return;
+        try
         {
             _searcher?.Dispose();
             _searcher = null;
+        }
+        finally
+        {
+            System.Threading.Monitor.Exit(Gate);
         }
     }
 

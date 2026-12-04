@@ -171,6 +171,8 @@ public sealed class OverlayWindow : Window, IDisposable
         _shell.MediaPlayPauseRequested += () => _ = SafeAsync(_manager.MediaPlayPauseAsync());
         _shell.MediaNextRequested += () => _ = SafeAsync(_manager.MediaNextAsync());
         _shell.MediaSeekRequested += s => _ = SafeAsync(_manager.MediaSeekAsync(s));
+        _shell.VolumeDragStarted += _manager.MediaVolumeDragStarted;
+        _shell.VolumeDragEnded += _manager.MediaVolumeDragEnded;
         _shell.VolumeChangedRequested += _manager.MediaVolumeChanged;
         _shell.VolumeMuteRequested += _manager.MediaVolumeMuteToggled;
         _shell.CopyClipboardEntryRequested += _manager.CopyClipboardEntry;

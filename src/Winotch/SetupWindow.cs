@@ -27,6 +27,7 @@ public sealed class SetupWindow : Window
     private WrapPanel? _launcherChips;
     private TextBlock? _launcherEmpty;
     private bool _launcherScanStarted;
+    private List<LauncherApp>? _launcherFound;
 
     private readonly StackPanel _pageHost = new();
     private Border _displayMapCard = null!;
@@ -86,7 +87,7 @@ public sealed class SetupWindow : Window
         return stack;
     }
 
-    private void ShowPage1()
+    private void ShowPage1(bool moveFocus = false)
     {
         _pageHost.Children.Clear();
         _pageHost.Children.Add(Header(
@@ -114,7 +115,7 @@ public sealed class SetupWindow : Window
         }, _openDirection, value => { _openDirection = value; RefreshPreview(); })));
 
         var next = DialogUi.Button("Next", primary: true);
-        next.Click += (_, _) => ShowPage2();
+        next.Click += (_, _) => ShowPage2(moveFocus: true);
         var hint = new TextBlock
         {
             Text = "Live preview above — tap the chips to see it change",
@@ -124,6 +125,7 @@ public sealed class SetupWindow : Window
             VerticalAlignment = VerticalAlignment.Center,
         };
         _pageHost.Children.Add(FooterRow(null, next, hint));
+        if (moveFocus) FocusFirstControl();
     }
 
     /// <summary>A live pill preview that re-skins as the Theme / Type /
@@ -193,6 +195,28 @@ public sealed class SetupWindow : Window
             : " · opens downward";
     }
 
+    /// <summary>After a page change, put the keyboard at the first control of
+    /// the new page instead of letting the removed button drop focus to the
+    /// window. Loaded priority waits for the card layouts to exist.</summary>
+    private void FocusFirstControl()
+    {
+        Dispatcher.BeginInvoke(new Action(() =>
+        {
+            if (FindFirstButton(_pageHost) is { } first) first.Focus();
+        }), System.Windows.Threading.DispatcherPriority.Loaded);
+    }
+
+    private static Button? FindFirstButton(DependencyObject root)
+    {
+        if (root is Button button) return button;
+        var count = VisualTreeHelper.GetChildrenCount(root);
+        for (var i = 0; i < count; i++)
+        {
+            if (FindFirstButton(VisualTreeHelper.GetChild(root, i)) is { } found) return found;
+        }
+        return null;
+    }
+
     /// <summary>Two small step dots so the wizard reads as 1 of 2.</summary>
     private static FrameworkElement StepDots(int active)
     {
@@ -215,6 +239,21 @@ public sealed class SetupWindow : Window
         return panel;
     }
 
+    /// <summary>A one-step hover for a painted chip or row. Selected surfaces
+    /// keep their accent; leaving restores the resting fill. Separate from the
+    /// selection paint so the two never fight over the same brush.</summary>
+    private static void Hover(Border surface, Brush rest, Brush hover, Func<bool> selected)
+    {
+        surface.MouseEnter += (_, _) =>
+        {
+            if (!selected()) surface.Background = hover;
+        };
+        surface.MouseLeave += (_, _) =>
+        {
+            if (!selected()) surface.Background = rest;
+        };
+    }
+
     /// <summary>Rounded card wrapper so the wizard's sections read like the
     /// settings window instead of raw floating chips.</summary>
     private static Border Card(FrameworkElement inner)
@@ -231,7 +270,7 @@ public sealed class SetupWindow : Window
         };
     }
 
-    private void ShowPage2()
+    private void ShowPage2(bool moveFocus = false)
     {
         _pageHost.Children.Clear();
         _pageHost.Children.Add(Header(
@@ -239,6 +278,7 @@ public sealed class SetupWindow : Window
             "One island per screen is supported — pick a display, then arrange your widgets."));
         _pageHost.Children.Add(StepDots(1));
 
+        Action<DisplayMode>? selectDisplay = null;
         _pageHost.Children.Add(Card(LabeledChips("Display", new[]
         {
             (DisplayMode.Main, "Main"), (DisplayMode.All, "All monitors"),
@@ -248,9 +288,11 @@ public sealed class SetupWindow : Window
         {
             _display = value;
             _displayMapCard.Visibility = value == DisplayMode.Named ? Visibility.Visible : Visibility.Collapsed;
-        })));
+        }, select => selectDisplay = select)));
 
-        _displayMapCard = BuildDisplayMap();
+        // A monitor click has to move the Display chips to “Specific…”, not
+        // only the map's border; the selection has one owner, the chip group.
+        _displayMapCard = BuildDisplayMap(() => selectDisplay?.Invoke(DisplayMode.Named));
         _displayMapCard.Visibility = _display == DisplayMode.Named ? Visibility.Visible : Visibility.Collapsed;
         _pageHost.Children.Add(_displayMapCard);
 
@@ -259,14 +301,18 @@ public sealed class SetupWindow : Window
         _launcherCard = BuildLauncherCard();
         _pageHost.Children.Add(BuildWidgetsCard());
         _pageHost.Children.Add(_launcherCard);
+        // Back → Next rebuilds the card. The scan is not restarted, so the
+        // results it already found have to be painted into the new one.
+        if (_launcherFound is { } found) ShowLauncherFound(found);
         UpdateLauncherCardVisibility();
 
         var back = DialogUi.Button("Back");
-        back.Click += (_, _) => ShowPage1();
+        back.Click += (_, _) => ShowPage1(moveFocus: true);
         var done = DialogUi.Button("Get started", primary: true);
         done.Click += (_, _) => Apply();
 
         _pageHost.Children.Add(FooterRow(back, done));
+        if (moveFocus) FocusFirstControl();
     }
 
     // ------------------------------------------------------- building blocks
@@ -332,7 +378,7 @@ public sealed class SetupWindow : Window
     }
 
     private static FrameworkElement LabeledChips<T>(string label, IReadOnlyList<(T Value, string Label)> options,
-        T current, Action<T> onChanged)
+        T current, Action<T> onChanged, Action<Action<T>>? captureSelect = null)
     {
         var text = new TextBlock
         {
@@ -345,6 +391,7 @@ public sealed class SetupWindow : Window
         var wrap = new WrapPanel { Margin = new Thickness(4, 0, 4, 14) };
         var chips = new List<Border>();
         var labels = new List<TextBlock>();
+        var buttons = new List<Button>();
 
         void Paint()
         {
@@ -355,8 +402,19 @@ public sealed class SetupWindow : Window
                 chips[i].BorderBrush = selected ? DialogUi.Accent : DialogUi.Stroke;
                 chips[i].BorderThickness = new Thickness(1);
                 labels[i].Foreground = selected ? DialogUi.OnAccent : DialogUi.Text;
+                AccessibleButton.SetSelected(buttons[i], selected);
             }
         }
+
+        // One selection path for a chip press and for a map tile that chooses
+        // the same value, so the two can never disagree about the highlight.
+        void Select(T value)
+        {
+            current = value;
+            onChanged(value);
+            Paint();
+        }
+        captureSelect?.Invoke(Select);
 
         for (var i = 0; i < options.Count; i++)
         {
@@ -375,15 +433,14 @@ public sealed class SetupWindow : Window
                 Cursor = Cursors.Hand,
                 Child = labelText,
             };
-            chip.MouseLeftButtonUp += (_, _) =>
-            {
-                current = option.Value;
-                onChanged(option.Value);
-                Paint();
-            };
+            Hover(chip, DialogUi.CardHover, DialogUi.Stroke,
+                () => Equals(option.Value, current));
+            AccessibleButton.PressScale(chip);
             chips.Add(chip);
             labels.Add(labelText);
-            wrap.Children.Add(chip);
+            var chipButton = AccessibleButton.Wrap(chip, () => Select(option.Value), option.Label);
+            buttons.Add(chipButton);
+            wrap.Children.Add(chipButton);
         }
         Paint();
 
@@ -453,14 +510,23 @@ public sealed class SetupWindow : Window
     {
         LauncherScanner.ScanAsync(Dispatcher, found =>
         {
-            if (_launcherEmpty is { } empty)
-            {
-                empty.Text = found.Count == 0
-                    ? "No installed apps found \u2014 add shortcuts from the widget's \u2699 settings later."
-                    : "Tap to include or exclude:";
-            }
-            PaintLauncherChips(found);
+            _launcherFound = found;
+            ShowLauncherFound(found);
         });
+    }
+
+    /// <summary>Put an already-finished scan into the chips currently on
+    /// screen. The same call serves the first result and a rebuilt page after
+    /// Back, which is where the old code left a permanent “Scanning…” label.</summary>
+    private void ShowLauncherFound(List<LauncherApp> found)
+    {
+        if (_launcherEmpty is { } empty)
+        {
+            empty.Text = found.Count == 0
+                ? "No installed apps found \u2014 add shortcuts from the widget's \u2699 settings later."
+                : "Tap to include or exclude:";
+        }
+        PaintLauncherChips(found);
     }
 
     private void PaintLauncherChips(List<LauncherApp> found)
@@ -489,7 +555,10 @@ public sealed class SetupWindow : Window
                 Cursor = Cursors.Hand,
                 Child = chipLabel,
             };
-            chip.MouseLeftButtonUp += (_, _) =>
+            Hover(chip, DialogUi.CardHover, DialogUi.Stroke,
+                () => _launcherApps.Any(a => string.Equals(a.Path, app.Path, StringComparison.OrdinalIgnoreCase)));
+            AccessibleButton.PressScale(chip);
+            var appChip = AccessibleButton.Wrap(chip, () =>
             {
                 var already = _launcherApps.Any(a =>
                     string.Equals(a.Path, app.Path, StringComparison.OrdinalIgnoreCase));
@@ -506,14 +575,20 @@ public sealed class SetupWindow : Window
                 chip.Background = already ? DialogUi.CardHover : DialogUi.Accent;
                 chip.BorderBrush = already ? DialogUi.Stroke : DialogUi.Accent;
                 chipLabel.Foreground = already ? DialogUi.Text : DialogUi.OnAccent;
-            };
-            _launcherChips.Children.Add(chip);
+                // Keep the announced state with the visible one; find the
+                // wrapper by content rather than depending on the logical tree.
+                var wrapper = _launcherChips.Children.OfType<Button>()
+                    .FirstOrDefault(entry => ReferenceEquals(entry.Content, chip));
+                if (wrapper is not null) AccessibleButton.SetSelected(wrapper, !already);
+            }, app.Label);
+            AccessibleButton.SetSelected(appChip, selected);
+            _launcherChips.Children.Add(appChip);
         }
     }
 
     /// <summary>The visual display map: each monitor drawn as a button scaled
     /// onto the virtual desktop; clicking picks it (Display = Named).</summary>
-    private Border BuildDisplayMap()
+    private Border BuildDisplayMap(Action? onPicked = null)
     {
         var monitors = MonitorTargeting.CaptureScreens();
         var map = new Grid
@@ -574,24 +649,37 @@ public sealed class SetupWindow : Window
                     VerticalAlignment = VerticalAlignment.Top,
                 };
                 var deviceName = monitor.DeviceName;
-                button.MouseLeftButtonUp += (_, _) =>
+                Hover(button, DialogUi.CardHover, DialogUi.Stroke,
+                    () => _display == DisplayMode.Named &&
+                          string.Equals(_displayDevice, deviceName, StringComparison.OrdinalIgnoreCase));
+                AccessibleButton.PressScale(button);
+                if (string.Equals(_displayDevice, deviceName, StringComparison.OrdinalIgnoreCase))
+                {
+                    button.BorderBrush = DialogUi.Accent;
+                    button.BorderThickness = new Thickness(2);
+                }
+                var wrapper = AccessibleButton.Wrap(button, () =>
                 {
                     _display = DisplayMode.Named;
                     _displayDevice = deviceName;
-                    foreach (var other in map.Children.OfType<Border>())
+                    foreach (var other in map.Children.OfType<Button>()
+                                 .Select(entry => entry.Content).OfType<Border>())
                     {
                         other.BorderBrush = DialogUi.Stroke;
                         other.BorderThickness = new Thickness(1);
                     }
                     button.BorderBrush = DialogUi.Accent;
                     button.BorderThickness = new Thickness(2);
-                };
-                if (string.Equals(_displayDevice, deviceName, StringComparison.OrdinalIgnoreCase))
-                {
-                    button.BorderBrush = DialogUi.Accent;
-                    button.BorderThickness = new Thickness(2);
-                }
-                map.Children.Add(button);
+                    foreach (var entry in map.Children.OfType<Button>())
+                    {
+                        AccessibleButton.SetSelected(entry, ReferenceEquals(entry.Content, button));
+                    }
+                    onPicked?.Invoke();
+                }, name);
+                AccessibleButton.SetSelected(wrapper,
+                    _display == DisplayMode.Named &&
+                    string.Equals(_displayDevice, deviceName, StringComparison.OrdinalIgnoreCase));
+                map.Children.Add(wrapper);
             }
         }
 
@@ -617,6 +705,19 @@ public sealed class SetupWindow : Window
 
         void Paint()
         {
+            // Clearing the lists destroys the button that had keyboard focus,
+            // so an add or remove would drop the user at the window start.
+            // Remember which widget's action was active and land on the
+            // opposite action in the rebuilt card.
+            string? focusId = null;
+            var restoreFocus = false;
+            foreach (var button in list.Children.OfType<Button>().Concat(addWrap.Children.OfType<Button>()))
+            {
+                if (!button.IsKeyboardFocusWithin) continue;
+                restoreFocus = true;
+                focusId = button.Tag as string;
+            }
+
             list.Children.Clear();
             foreach (var id in _widgets)
             {
@@ -648,13 +749,16 @@ public sealed class SetupWindow : Window
                     },
                     Cursor = Cursors.Hand,
                 };
+                Hover(row, DialogUi.Card, DialogUi.CardHover, () => false);
+                AccessibleButton.PressScale(row);
                 var widgetId = id;
-                row.MouseLeftButtonUp += (_, _) =>
+                var removeButton = AccessibleButton.Wrap(row, () =>
                 {
                     _widgets.Remove(widgetId);
                     Paint();
-                };
-                list.Children.Add(row);
+                }, $"Remove {WidgetSettings.Labels[widgetId]}");
+                removeButton.Tag = widgetId;
+                list.Children.Add(removeButton);
                 UpdateLauncherCardVisibility();
             }
 
@@ -678,14 +782,27 @@ public sealed class SetupWindow : Window
                     },
                     Cursor = Cursors.Hand,
                 };
+                Hover(chip, DialogUi.CardHover, DialogUi.Stroke, () => false);
+                AccessibleButton.PressScale(chip);
                 var widgetId = id;
-                chip.MouseLeftButtonUp += (_, _) =>
+                var addButton = AccessibleButton.Wrap(chip, () =>
                 {
                     _widgets.Add(widgetId);
                     Paint();
-                };
-                addWrap.Children.Add(chip);
+                }, $"Add {WidgetSettings.Labels[widgetId]}");
+                addButton.Tag = widgetId;
+                addWrap.Children.Add(addButton);
                 UpdateLauncherCardVisibility();
+            }
+
+            if (restoreFocus)
+            {
+                var next = list.Children.OfType<Button>().Concat(addWrap.Children.OfType<Button>())
+                    .FirstOrDefault(button => string.Equals(button.Tag as string, focusId,
+                        StringComparison.OrdinalIgnoreCase))
+                    ?? list.Children.OfType<Button>().FirstOrDefault()
+                    ?? addWrap.Children.OfType<Button>().FirstOrDefault();
+                next?.Focus();
             }
         }
         Paint();

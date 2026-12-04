@@ -130,6 +130,32 @@ public class PanelLayoutTests
         }
     }
 
+    [Theory]
+    [InlineData(0, 4, 1)]
+    [InlineData(4, 4, 1)]
+    [InlineData(12, 4, 3)]
+    [InlineData(12, 3, 4)]
+    [InlineData(13, 4, 4)]
+    [InlineData(13, 3, 5)]
+    [InlineData(40, 4, 4)]
+    [InlineData(40, 3, 5)]
+    public void LauncherRows_IncludeTheOverflowTile(int apps, int columns, int expected)
+    {
+        // Twelve apps fill the grid; a thirteenth is the "+N more" tile, which
+        // needs a row of its own. The card height and the paint both read this,
+        // so a thirteenth app can no longer be clipped away.
+        Assert.Equal(expected, PanelLayout.LauncherRows(apps, columns));
+    }
+
+    [Fact]
+    public void LauncherRows_NeverDivideByZero()
+    {
+        // A caller that forgot the column count falls back to one column, so
+        // twelve apps are twelve rows rather than a crash.
+        Assert.Equal(12, PanelLayout.LauncherRows(12, 0));
+        Assert.Equal(1, PanelLayout.LauncherRows(0, 0));
+    }
+
     [Fact]
     public void ClipboardEmptyCardHeight_IsUnscaledAndMatchesTheDrawConstants()
     {

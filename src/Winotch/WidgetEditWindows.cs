@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Data;
 using System.Windows.Media;
@@ -29,7 +30,8 @@ internal static class DialogUi
 
     public static SolidColorBrush B(byte r, byte g, byte b) => new(Color.FromRgb(r, g, b));
 
-    public static TextBox TextBox(string text = "", bool multiline = false, string placeholder = "")
+    public static TextBox TextBox(string text = "", bool multiline = false, string placeholder = "",
+        string? name = null)
     {
         var box = new TextBox
         {
@@ -43,6 +45,7 @@ internal static class DialogUi
             CaretBrush = Text,
             SelectionBrush = Accent,
         };
+        if (!string.IsNullOrWhiteSpace(name)) AutomationProperties.SetName(box, name);
         if (multiline)
         {
             box.AcceptsReturn = true;
@@ -69,6 +72,10 @@ internal static class DialogUi
                 MinHeight = box.MinHeight,
                 Placeholder = placeholder,
             };
+            // The watermark control copies the field's look, so it has to copy
+            // its accessible name too; otherwise every labeled field is
+            // announced as an unnamed edit box.
+            if (!string.IsNullOrWhiteSpace(name)) AutomationProperties.SetName(watermarked, name);
             return watermarked;
         }
         return box;
@@ -109,6 +116,10 @@ internal static class DialogUi
             RelativeSource = new RelativeSource(RelativeSourceMode.FindAncestor,
                 typeof(System.Windows.Controls.Button), 1),
         });
+        // A TextBlock is not a string Content, so WPF cannot derive the button's
+        // automation name from it. Every dialog action is built here; naming it
+        // once turns a screen reader's "button" into "Done, button".
+        AutomationProperties.SetName(button, content);
         return button;
     }
 
@@ -140,6 +151,7 @@ internal static class DialogUi
                 var on = options[i] == selected;
                 buttons[i].Background = on ? Accent : CardHover;
                 buttons[i].Foreground = on ? OnAccent : Text;
+                AccessibleButton.SetSelected(buttons[i], on);
             }
         }
         var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 4, 0, 0) };
@@ -182,6 +194,19 @@ internal static class DialogUi
         window.Background = Panel;
         window.FontFamily = (Application.Current?.Resources["NotchUiFont"] as FontFamily)
             ?? new FontFamily("Segoe UI");
+        // Every dialog built through this frame gets the same exit: Escape
+        // closes it. A combo box keeps its own Escape for its drop-down, so the
+        // guard checks focus rather than letting the window steal that key.
+        window.PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key != System.Windows.Input.Key.Escape) return;
+            if (System.Windows.Input.Keyboard.FocusedElement is ComboBox { IsDropDownOpen: true } or ComboBoxItem)
+            {
+                return;
+            }
+            window.Close();
+            e.Handled = true;
+        };
     }
 
     /// <summary>Refresh only the palette/font on an existing dialog. Reapplying
@@ -394,7 +419,7 @@ public sealed class NotesEditWindow : Window
     {
         DialogUi.ApplyFrame(this, "Notes");
         Scale = scale;
-        var box = DialogUi.TextBox(current, multiline: true);
+        var box = DialogUi.TextBox(current, multiline: true, name: "Note");
         var count = DialogUi.Label($"{current.Length} chars", 11, muted: true);
 
         var ok = DialogUi.Button("Save", primary: true);
@@ -436,7 +461,7 @@ public sealed class WeatherEditWindow : Window
     {
         DialogUi.ApplyFrame(this, "Weather");
         Scale = scale;
-        var box = DialogUi.TextBox(config.City, placeholder: "e.g. Berlin");
+        var box = DialogUi.TextBox(config.City, placeholder: "e.g. Berlin", name: "City");
 
         var ok = DialogUi.Button("Save", primary: true);
         var cancel = DialogUi.Button("Cancel");
@@ -573,9 +598,9 @@ public sealed class LauncherEditWindow : Window
         }
         Repaint();
 
-        var nameBox = DialogUi.TextBox(placeholder: "Name (optional)");
+        var nameBox = DialogUi.TextBox(placeholder: "Name (optional)", name: "App name");
         nameBox.Width = 100;
-        var pathBox = DialogUi.TextBox(placeholder: "File path or name, e.g. chrome.exe");
+        var pathBox = DialogUi.TextBox(placeholder: "File path or name, e.g. chrome.exe", name: "App path");
         var add = DialogUi.Button("Add", primary: true);
         void DoAdd()
         {
@@ -665,7 +690,7 @@ public sealed class LauncherEditWindow : Window
                     Cursor = System.Windows.Input.Cursors.Hand,
                     Child = content,
                 };
-                chip.MouseLeftButtonUp += (_, _) =>
+                availableChips.Children.Add(AccessibleButton.Wrap(chip, () =>
                 {
                     if (apps.Any(a => string.Equals(a.Path, app.Path, StringComparison.OrdinalIgnoreCase)))
                     {
@@ -677,8 +702,7 @@ public sealed class LauncherEditWindow : Window
                     }
                     Repaint();
                     RefreshAvailable();
-                };
-                availableChips.Children.Add(chip);
+                }, app.Label));
             }
         }
         LauncherScanner.ScanAsync(Dispatcher, found =>
@@ -808,9 +832,9 @@ public sealed class FocusEditWindow : Window
         DialogUi.ApplyFrame(this, "Focus timer");
         Scale = scale;
 
-        var focusBox = DialogUi.TextBox(focusMinutes.ToString());
+        var focusBox = DialogUi.TextBox(focusMinutes.ToString(), name: "Focus minutes");
         focusBox.Width = 72;
-        var breakBox = DialogUi.TextBox(breakMinutes.ToString());
+        var breakBox = DialogUi.TextBox(breakMinutes.ToString(), name: "Break minutes");
         breakBox.Width = 72;
 
         var loop = new CheckBox

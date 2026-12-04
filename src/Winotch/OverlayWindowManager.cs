@@ -61,13 +61,19 @@ public sealed class OverlayWindowManager : INotchHost, IDisposable
     private CancellationTokenSource? _wifiCts;
     private CancellationTokenSource? _brightnessCts;
 
-    /// <summary>The brightness poll's memory: two independent readers, and the
-    /// rule for when a change is worth a HUD. Pure, so it is tested.</summary>
-    private readonly BrightnessMirror _brightness = new();
+    /// <summary>The brightness poll's memory: one mirror per display, and the
+    /// rule for when a change is worth a HUD — on its own pill, or (the internal
+    /// panel) on every pill. Pure, so it is tested.</summary>
+    private readonly BrightnessDesk _brightness = new();
 
-    /// <summary>Which interface the brightness mirror is reading from, for the
-    /// Settings window's diagnostic line. None until something answers.</summary>
-    public BrightnessSource BrightnessSource => _brightness.Source;
+    /// <summary>One DDC/CI probe per display. All mode puts a pill on every
+    /// screen, so every screen's brightness is read, not just the first pill's
+    /// monitor. The gate covers the map only: a read itself happens outside
+    /// it, so a stalled display can't hold up the others.</summary>
+    private readonly object _brightnessGate = new();
+    private readonly Dictionary<string, BrightnessProbe> _brightnessProbes =
+        new(StringComparer.OrdinalIgnoreCase);
+
     private string? _wifiName;
     private BatteryInfo _battery = new(100, false);
     private bool _lastMic, _lastCam;
@@ -79,6 +85,7 @@ public sealed class OverlayWindowManager : INotchHost, IDisposable
     private bool _disposed;
     private bool _updateCheckInFlight;
     private bool _lastWindowsNotificationInboxEnabled;
+    private bool _lastBrightnessHudEnabled;
     private string _lastCalendarSourceState = "";
 
     public OverlayWindowManager(SettingsService settings, StartupService startup)
@@ -86,6 +93,7 @@ public sealed class OverlayWindowManager : INotchHost, IDisposable
         _settings = settings;
         _startup = startup;
         _lastWindowsNotificationInboxEnabled = settings.Current.WindowsNotificationInboxEnabled;
+        _lastBrightnessHudEnabled = settings.Current.Features.BrightnessHudEnabled;
         _lastCalendarSourceState = CalendarSourceState(settings.Current);
 
         _theme.Refresh(settings.Current);
@@ -154,6 +162,9 @@ public sealed class OverlayWindowManager : INotchHost, IDisposable
         _ = SafeRefreshWeatherAsync();
         PollClipboard();
         _media.Start();
+        // Acquire the render endpoint on the UI thread before the keyboard
+        // hook can ask whether volume is available.
+        SystemVolume.Warm();
         // Volume keys are claimed from the moment the app runs (the hook only
         // decides per keypress, so toggling the setting needs no reinstall).
         _hudHook.Claim = ClaimVolumeKey;
@@ -237,7 +248,7 @@ public sealed class OverlayWindowManager : INotchHost, IDisposable
         _wifiCts?.Cancel();
         _brightnessCts?.Cancel();
         _hudHook.Dispose();
-        BrightnessService.Release();
+        ReleaseBrightnessProbes();
         InternalBrightness.Release();
         foreach (var window in _windows.ToArray()) window.Dispose();
         _windows.Clear();
@@ -260,6 +271,8 @@ public sealed class OverlayWindowManager : INotchHost, IDisposable
             ? new[] { MonitorTargeting.SelectMonitor(monitors, MonitorTargeting.GetForegroundWindowRect(),
                 MonitorTargeting.GetCursorPosition(), useCursorMonitor: true, null) }
             : MonitorTargeting.SelectTargets(monitors, appearance.Display, appearance.DisplayDeviceName);
+
+        SyncBrightnessDisplays(targets);
 
         var desired = targets.Select(t => t.DeviceName).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
@@ -299,6 +312,89 @@ public sealed class OverlayWindowManager : INotchHost, IDisposable
         RecreateTray();
     }
 
+    /// <summary>Point the DDC/CI readers at the displays the pills are on. The
+    /// primary monitor is only the default: named, follow-active and All modes
+    /// can put a pill on any screen, and All puts one on every screen. Every
+    /// target is followed — the single anchor this used to keep read the first
+    /// pill's monitor only, so the others could never show a HUD.
+    ///
+    /// This is the only place the desk's mirrors and the probes are matched,
+    /// and every window is built by BuildWindows, which calls it — so the two
+    /// maps can never drift.
+    ///
+    /// A display keeps its probe (and its mirror's memory) while its bounds
+    /// stay put. A probe is dropped when its display goes away, so plugging
+    /// one back in seeds instead of reporting a level it never moved from.</summary>
+    private void SyncBrightnessDisplays(IReadOnlyList<MonitorSnapshot> monitors)
+    {
+        var onScreen = monitors.Select(monitor => monitor.DeviceName)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        _brightness.SetDisplays(onScreen);
+        lock (_brightnessGate)
+        {
+            foreach (var name in _brightnessProbes.Keys.Where(stale => !onScreen.Contains(stale)).ToArray())
+            {
+                _brightnessProbes[name].Release();
+                _brightnessProbes.Remove(name);
+            }
+            foreach (var monitor in monitors)
+            {
+                if (_brightnessProbes.TryGetValue(monitor.DeviceName, out var probe))
+                {
+                    // The same display, still in the same place: its handle
+                    // is still the display it names.
+                    if (probe.Display.IsOn(monitor)) continue;
+                    // It moved or changed resolution, so the point now names
+                    // a different area; start a fresh probe for it.
+                    probe.Release();
+                }
+                _brightnessProbes[monitor.DeviceName] = new BrightnessProbe(monitor);
+            }
+        }
+    }
+
+    /// <summary>The probes to read this poll. A copy, because the poll runs
+    /// off the UI thread while the layout poll can add or drop a display.</summary>
+    private (string DeviceName, BrightnessProbe Probe)[] SnapshotBrightnessProbes()
+    {
+        lock (_brightnessGate)
+        {
+            return _brightnessProbes.Select(pair => (pair.Key, pair.Value)).ToArray();
+        }
+    }
+
+    /// <summary>Drop every probe at shutdown. A DDC/CI read can be stuck in the
+    /// display driver for seconds, so Release leaves a busy probe to the
+    /// process teardown instead of blocking on it.</summary>
+    private void ReleaseBrightnessProbes()
+    {
+        lock (_brightnessGate)
+        {
+            foreach (var probe in _brightnessProbes.Values) probe.Release();
+            _brightnessProbes.Clear();
+        }
+    }
+
+    /// <summary>One display's DDC/CI probe and the read in flight for it. A read
+    /// can sit inside the display driver for seconds, so each display reads on
+    /// its own and is folded in when it finishes — a stalled monitor must not
+    /// hold up the others, or the panel's own HUD.</summary>
+    private sealed class BrightnessProbe
+    {
+        public BrightnessProbe(MonitorSnapshot monitor)
+        {
+            Display = new BrightnessService(monitor);
+        }
+
+        public BrightnessService Display { get; }
+
+        /// <summary>The read in flight for this display, or null when none is.
+        /// Written only by the brightness poll.</summary>
+        public Task<int?>? Read { get; set; }
+
+        public void Release() => Display.Release();
+    }
+
     /// <summary>Follow-active tracks the monitor under the foreground window
     /// (falling back to the cursor monitor). Called from the layout poll so
     /// the single island hops between screens live.</summary>
@@ -326,12 +422,18 @@ public sealed class OverlayWindowManager : INotchHost, IDisposable
             if (!string.Equals(_windows[0].Monitor.DeviceName, monitor.DeviceName, StringComparison.OrdinalIgnoreCase))
             {
                 _windows[0].AssignMonitor(monitor);
+                SyncBrightnessDisplays(new[] { monitor });
             }
         }
     }
 
     private void OnSettingsChanged(object? sender, WinotchSettings settings)
     {
+        if (settings.Features.BrightnessHudEnabled != _lastBrightnessHudEnabled)
+        {
+            _lastBrightnessHudEnabled = settings.Features.BrightnessHudEnabled;
+            if (settings.Features.BrightnessHudEnabled) PreviewBrightnessHud();
+        }
         ApplyUiFont();
         PushInbox();
         HandlePackageSettingsChanged(settings);
@@ -483,7 +585,8 @@ public sealed class OverlayWindowManager : INotchHost, IDisposable
             var activeMonitor = MonitorTargeting.SelectMonitor(MonitorTargeting.CaptureScreens(),
                 MonitorTargeting.GetForegroundWindowRect(), MonitorTargeting.GetCursorPosition(), true, null).DeviceName;
             _settingsWindow = new SettingsWindow(_settings, _startup, OpenSetupWizard, FactoryReset, EnterDragMode,
-                () => _ = CheckForUpdatesAsync(manual: true), () => _brightness.Source, activeMonitor,
+                () => _ = CheckForUpdatesAsync(manual: true),
+                () => _brightness.Source(), activeMonitor,
                 () => _ = RequestWindowsNotificationAccessAsync());
             _settingsWindow.ApplyTheme(_theme.Current);
             _settingsWindow.Closed += (_, _) => _settingsWindow = null;
@@ -575,8 +678,37 @@ public sealed class OverlayWindowManager : INotchHost, IDisposable
     public async Task MediaPreviousAsync() => await _media.PreviousAsync();
     public async Task MediaSeekAsync(double seconds) => await _media.SeekAsync(seconds);
 
+    /// <summary>A slider gesture is about to start: follow the current default
+    /// device before the first level is applied, without reacquiring on every
+    /// mouse-move event.</summary>
+    public void MediaVolumeDragStarted() => SystemVolume.Refresh();
+
     public void MediaVolumeChanged(float level01) => SystemVolume.SetLevel(level01);
-    public void MediaVolumeMuteToggled() => SystemVolume.SetMuted(!SystemVolume.Muted);
+
+    /// <summary>The slider was released: read the endpoint once and replace the
+    /// gesture preview with the value that actually landed.</summary>
+    public void MediaVolumeDragEnded() => PushVolumeState();
+
+    public void MediaVolumeMuteToggled()
+    {
+        // Follow the current default device: headphones or a headset plugged
+        // in after launch would otherwise be muted on the old endpoint.
+        SystemVolume.Refresh();
+        SystemVolume.SetMuted(!SystemVolume.Muted);
+        PushVolumeState();
+    }
+
+    /// <summary>Push the endpoint's real state into every pill immediately,
+    /// instead of leaving the card's glyph and percentage on the old value
+    /// until the two-second status poll.</summary>
+    private (float Level, bool Muted) PushVolumeState()
+    {
+        var level = SystemVolume.Level01;
+        var muted = SystemVolume.Muted;
+        var available = SystemVolume.Available;
+        foreach (var window in _windows) window.Shell.SetVolume(level, muted, available);
+        return (level, muted);
+    }
 
     // -------------------------------------------------------- level HUDs
 
@@ -615,26 +747,43 @@ public sealed class OverlayWindowManager : INotchHost, IDisposable
     {
         if (action == HudKeyAction.VolumeMute)
         {
+            // Mute is rare enough to re-acquire here, so the key follows
+            // headphones or a headset that became the default since launch.
+            SystemVolume.Refresh();
             SystemVolume.SetMuted(!SystemVolume.Muted);
         }
         else
         {
+            // Key repeats must not re-acquire the endpoint on every repeat, but
+            // a burst should still follow a default-device change within a beat.
+            SystemVolume.RefreshIfStale(TimeSpan.FromSeconds(2));
             if (HudKeys.Unmutes(action) && SystemVolume.Muted) SystemVolume.SetMuted(false);
             SystemVolume.SetLevel(HudKeys.Step(SystemVolume.Level01, action));
         }
 
         // Push the new level now so the Now playing slider tracks the keys
         // instead of waiting for the next poll.
-        var level = SystemVolume.Level01;
-        var muted = SystemVolume.Muted;
-        var available = SystemVolume.Available;
-        foreach (var window in _windows) window.Shell.SetVolume(level, muted, available);
+        var (level, muted) = PushVolumeState();
         ShowHud(new HudSpec(HudKind.Volume, level, muted));
     }
 
     private void ShowHud(HudSpec spec)
     {
         foreach (var window in _windows) window.Shell.ShowHud(spec);
+    }
+
+    /// <summary>Show a level on one display's pill only. A brightness change
+    /// belongs to one screen; the volume every pill mirrors is the machine's
+    /// own, so it still goes everywhere.</summary>
+    private void ShowHud(HudSpec spec, string deviceName)
+    {
+        foreach (var window in _windows)
+        {
+            if (string.Equals(window.Monitor.DeviceName, deviceName, StringComparison.OrdinalIgnoreCase))
+            {
+                window.Shell.ShowHud(spec);
+            }
+        }
     }
 
     /// <summary>Media keys, mirrored onto the pill. Winotch never claims these:
@@ -684,12 +833,18 @@ public sealed class OverlayWindowManager : INotchHost, IDisposable
         : new GlanceSpec("\U0001F4CB", "Copied", entry.Preview(44), 2.8);
 
 
-    /// <summary>Mirror the monitor's brightness onto the pill. Brightness can't
-    /// be claimed the way volume is — Windows defines no brightness virtual key
-    /// and on most laptops the keys are handled by the maker's utility before
-    /// Windows sees them — so the HUD appears on any brightness change we can
-    /// read, including changes made in Windows Settings. DDC/CI calls block, so
-    /// this stays off the UI thread, like the Wi-Fi watcher above.</summary>
+    /// <summary>Mirror every display's brightness onto its pill. Brightness
+    /// can't be claimed the way volume is — Windows defines no brightness
+    /// virtual key and on most laptops the keys are handled by the maker's
+    /// utility before Windows sees them — so the HUD appears on any brightness
+    /// change we can read, including changes made in Windows Settings or with
+    /// the monitor's own buttons.
+    ///
+    /// Every pill is followed, not just the first one: All mode puts a pill on
+    /// every screen, and a single anchor read only the first one's monitor.
+    /// DDC/CI calls block, so each display's read runs off this loop and is
+    /// folded in when it finishes; the WMI panel answers quickly and is read
+    /// once per poll for the whole machine.</summary>
     private void StartBrightnessMirror()
     {
         _brightnessCts = new CancellationTokenSource();
@@ -700,16 +855,44 @@ public sealed class OverlayWindowManager : INotchHost, IDisposable
             {
                 try
                 {
-                    // Both interfaces every poll: DDC/CI for a monitor on the
-                    // cable, the WMI backlight class for a laptop's own panel.
-                    // Reading only DDC/CI — which is what this used to do — meant
-                    // the internal panel, the one the brightness keys actually
-                    // move, could never produce a HUD. The first pass only records
-                    // where brightness started; a HUD at launch would be noise.
-                    var reading = _brightness.Observe(
-                        SafeRead(() => BrightnessService.Level),
-                        SafeRead(() => InternalBrightness.Level));
-                    if (reading is { } change) PostBrightnessHud(change.Percent);
+                    // Both interfaces every poll, for every display: DDC/CI for
+                    // a monitor on the cable, the WMI backlight class for a
+                    // laptop's own panel. Reading only DDC/CI — which is what
+                    // this used to do — meant the internal panel, the one the
+                    // brightness keys actually move, could never produce a
+                    // HUD. The first pass only records where brightness
+                    // started; a HUD at launch would be noise.
+                    //
+                    // The panel is one reading for the machine, so it is read
+                    // once and handed to every display: WMI answers quickly,
+                    // while DDC/CI can block for seconds. Each display's read
+                    // therefore runs as its own single-flight background read
+                    // and is folded in when it finishes — a stalled monitor
+                    // can't stop the panel's HUD or the other screens'. A
+                    // display that answers on both interfaces keeps the
+                    // panel's priority through BrightnessMirror.
+                    var internalLevel = SafeRead(() => InternalBrightness.Level);
+                    foreach (var (deviceName, probe) in SnapshotBrightnessProbes())
+                    {
+                        // A read that finished since the last poll is folded
+                        // in now; a display whose read is still busy is handed
+                        // null, which keeps its last level rather than erasing
+                        // it. The first read of any display only seeds the
+                        // mirror — a HUD at launch would be noise.
+                        int? monitorLevel = null;
+                        if (probe.Read is { IsCompleted: true } read)
+                        {
+                            monitorLevel = read.IsCompletedSuccessfully ? read.Result : null;
+                            probe.Read = null;
+                        }
+
+                        if (_brightness.Observe(deviceName, monitorLevel, internalLevel) is { } change)
+                        {
+                            PostBrightnessHud(change);
+                        }
+
+                        probe.Read ??= Task.Run(() => SafeRead(() => probe.Display.Level), token);
+                    }
                 }
                 catch
                 {
@@ -735,7 +918,25 @@ public sealed class OverlayWindowManager : INotchHost, IDisposable
         }
     }
 
-    private void PostBrightnessHud(int percent)
+    /// <summary>Turning the switch on should look like it did something. Show
+    /// the last level the display under the Settings window actually read, on
+    /// that display's own pill. When that screen answers nothing, any display
+    /// that does — in All mode the other pills are mirroring, and switching it
+    /// on must not look dead there. If nothing reports brightness there is
+    /// nothing honest to show, and the row's subtitle says so.</summary>
+    private void PreviewBrightnessHud()
+    {
+        if (IsPaused || IsHidden) return;
+        var reading = _brightness.LastReading(_settingsWindow?.MonitorDeviceName)
+            ?? _brightness.LastReading(null);
+        if (reading is not { } show) return;
+        ShowHud(new HudSpec(HudKind.Brightness, show.Percent / 100.0), show.DeviceName);
+    }
+
+    /// <summary>Show a brightness change on the pill it belongs on: the panel's
+    /// change everywhere, a monitor's own change on that monitor's pill only.
+    /// Posted to the dispatcher, because the poll runs off the UI thread.</summary>
+    private void PostBrightnessHud(BrightnessHud change)
     {
         try
         {
@@ -743,7 +944,9 @@ public sealed class OverlayWindowManager : INotchHost, IDisposable
             {
                 if (!_settings.Current.Features.BrightnessHudEnabled) return;
                 if (IsPaused || IsHidden) return;
-                ShowHud(new HudSpec(HudKind.Brightness, percent / 100.0));
+                var spec = new HudSpec(HudKind.Brightness, change.Percent / 100.0);
+                if (change.DeviceName is { } deviceName) ShowHud(spec, deviceName);
+                else ShowHud(spec);
             });
         }
         catch

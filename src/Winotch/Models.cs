@@ -502,6 +502,10 @@ public enum ExpandDirection { Vertical, Horizontal }
 /// column so the list still reads left-to-right, top-to-bottom.</summary>
 public static class PanelLayout
 {
+    /// <summary>Apps the launcher grid draws before it switches to a single
+    /// “+N more” tile. Paint and row math read this one cap.</summary>
+    public const int LauncherMaxApps = 12;
+
     /// <summary>A card the panel will actually draw: (id, height ≥ 0).</summary>
     public readonly record struct PanelCard(string Id, double Height);
 
@@ -513,6 +517,17 @@ public static class PanelLayout
     /// oversized at Large (1.32×).</summary>
     public static double ClipboardEmptyCardHeight(int hintLineCount) =>
         44 + Math.Max(0, hintLineCount) * 15 + 12;
+
+    /// <summary>The launcher card's grid rows. The card draws at most twelve
+    /// apps; when there are more, a thirteenth “+N more” tile opens the editor,
+    /// so the height has to include that extra row or the tile is clipped. Paint
+    /// and the card-height switch both read this one function.</summary>
+    public static int LauncherRows(int appCount, int columns)
+    {
+        var shown = Math.Min(Math.Max(0, appCount), LauncherMaxApps);
+        var tiles = shown + (appCount > LauncherMaxApps ? 1 : 0);
+        return Math.Max(1, (int)Math.Ceiling(tiles / (double)Math.Max(1, columns)));
+    }
 
     /// <summary>Split visible cards into at most <paramref name="columns"/>
     /// columns whose total heights stay balanced: the boundary index is the
