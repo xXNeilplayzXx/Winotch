@@ -35,7 +35,13 @@ public sealed class OverlayWindow : Window, IDisposable
     private HwndSource? _source;
     private bool _cursorHand;
     private double _lastSecond = -1;
+    // Where the pointer was on the frame that last repainted, not the previous
+    // frame: comparing against the previous frame lets a slow drag of less
+    // than 0.5 dip per frame go unpainted forever. The sent pair is separate
+    // again, because the shell must see every distinct position even when the
+    // repaint is coalesced.
     private double _cursorX = double.NaN, _cursorY = double.NaN;
+    private double _sentCursorX = double.NaN, _sentCursorY = double.NaN;
     private int _lastWholeSecond = -1;
     private int _lastMinuteOfDay = -1;
 
@@ -150,6 +156,7 @@ public sealed class OverlayWindow : Window, IDisposable
         }
         _surface.PaintSurface -= OnPaintSurface;
         StopFrameLoop();
+        _shell.Dispose();
     }
 
     // --------------------------------------------------------------- shell
@@ -253,11 +260,22 @@ public sealed class OverlayWindow : Window, IDisposable
         _lastSecond = now;
 
         var (cursorDipX, cursorDipY) = CursorInLocalDip();
-        var cursorMoved = Math.Abs(cursorDipX - _cursorX) > 0.5 ||
+        var cursorMoved = double.IsNaN(_cursorX) ||
+                          Math.Abs(cursorDipX - _cursorX) > 0.5 ||
                           Math.Abs(cursorDipY - _cursorY) > 0.5;
-        _cursorX = cursorDipX;
-        _cursorY = cursorDipY;
-        _shell.SetCursor(cursorDipX, cursorDipY);
+        // The shell gets every distinct pointer position, independent of the
+        // repaint-coalescing step: slow approaches, the first frame (NaN sent),
+        // and cards sliding under a still pointer during a morph all have to
+        // reach it. Only the 0.5-dip step is coalesced for painting.
+        var cursorUnsent = double.IsNaN(_sentCursorX) ||
+                           Math.Abs(cursorDipX - _sentCursorX) > 0.01 ||
+                           Math.Abs(cursorDipY - _sentCursorY) > 0.01;
+        if (cursorUnsent || _shell.Animating)
+        {
+            _shell.SetCursor(cursorDipX, cursorDipY);
+            _sentCursorX = cursorDipX;
+            _sentCursorY = cursorDipY;
+        }
         _shell.Tick(delta);
 
         var wantHand = _shell.AnyHoverButton;
@@ -294,7 +312,12 @@ public sealed class OverlayWindow : Window, IDisposable
             (!_shell.IsExpanded && _shell.MediaProgressLive && secondChanged) ||
             (!_shell.IsExpanded && minuteChanged);
 
-        if (dirty) _surface.InvalidateVisual();
+        if (dirty)
+        {
+            _cursorX = cursorDipX;
+            _cursorY = cursorDipY;
+            _surface.InvalidateVisual();
+        }
     }
 
     // ----------------------------------------------------------- mouse

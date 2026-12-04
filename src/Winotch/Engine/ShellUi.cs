@@ -40,29 +40,43 @@ public static class ShellUi
         return new SKPaint { Color = color.ToSk(), IsAntialias = true };
     }
 
+    // The panel paints dozens of solid chips, hairlines and circles per
+    // frame. These helpers draw and return immediately, so one paint per
+    // render thread can serve all of them instead of wrapping and disposing
+    // a native object for every shape. Fill() keeps its owned-paint contract
+    // for callers that hold or dispose the result.
+    [ThreadStatic] private static SKPaint? _solidPaint;
+    [ThreadStatic] private static SKPaint? _strokePaint;
+
+    private static SKPaint SolidPaint(Col color)
+    {
+        var paint = _solidPaint ??= new SKPaint { IsAntialias = true };
+        paint.Color = color.ToSk();
+        paint.Style = SKPaintStyle.Fill;
+        paint.StrokeWidth = 0;
+        paint.Shader = null;
+        return paint;
+    }
+
     public static void FillRound(SKCanvas canvas, float x, float y, float w, float h, float radius, Col color)
     {
-        using var paint = Fill(color);
-        canvas.DrawRoundRect(x, y, w, h, radius, radius, paint);
+        canvas.DrawRoundRect(x, y, w, h, radius, radius, SolidPaint(color));
     }
 
     public static void StrokeRound(SKCanvas canvas, float x, float y, float w, float h, float radius,
         float strokeWidth, Col color)
     {
-        using var paint = new SKPaint
-        {
-            Color = color.ToSk(),
-            IsAntialias = true,
-            Style = SKPaintStyle.Stroke,
-            StrokeWidth = strokeWidth,
-        };
+        var paint = _strokePaint ??= new SKPaint { IsAntialias = true };
+        paint.Color = color.ToSk();
+        paint.Style = SKPaintStyle.Stroke;
+        paint.StrokeWidth = strokeWidth;
+        paint.Shader = null;
         canvas.DrawRoundRect(x, y, w, h, radius, radius, paint);
     }
 
     public static void FillCircle(SKCanvas canvas, float cx, float cy, float r, Col color)
     {
-        using var paint = Fill(color);
-        canvas.DrawCircle(cx, cy, r, paint);
+        canvas.DrawCircle(cx, cy, r, SolidPaint(color));
     }
 
     public static void DrawGlyph(SKCanvas canvas, string glyph, float centerX, float centerY,

@@ -114,7 +114,33 @@ public sealed class IslandShell
     private ShellTheme _resolvedTheme = ShellTheme.Dark;
     private bool _quickQuietMode;
 
-    public WinotchSettings CurrentSettings => MonitorProfileStore.Resolve(_settings.Current, _monitorDeviceName);
+    // Monitor-profile resolution builds a new settings record, and CurrentSettings
+    // is read dozens of times per frame. Cache the resolved record until the
+    // settings store hands out a different source (settings records are
+    // immutable, so reference equality is the revision) or the monitor changes.
+    private WinotchSettings? _resolvedSettings;
+    private WinotchSettings? _resolvedSettingsSource;
+    private string? _resolvedSettingsDevice;
+    private bool _disposed;
+    private bool _viewGeometryDirty;
+
+    public WinotchSettings CurrentSettings
+    {
+        get
+        {
+            var source = _settings.Current;
+            if (_resolvedSettings is not null &&
+                ReferenceEquals(_resolvedSettingsSource, source) &&
+                string.Equals(_resolvedSettingsDevice, _monitorDeviceName, StringComparison.Ordinal))
+            {
+                return _resolvedSettings;
+            }
+            _resolvedSettingsSource = source;
+            _resolvedSettingsDevice = _monitorDeviceName;
+            _resolvedSettings = MonitorProfileStore.Resolve(source, _monitorDeviceName);
+            return _resolvedSettings;
+        }
+    }
 
     public void SetMonitorDeviceName(string deviceName)
     {
@@ -252,6 +278,13 @@ public sealed class IslandShell
     private double _marqueeOffset;
     private string? _marqueeText;
 
+    // The collapsed row is asked for several times per frame (target size,
+    // paint, hit testing). Its measurements are pure for a frame, so build it
+    // once and invalidate on data changes; rebuilding it four times was pure
+    // waste on every tick.
+    private List<MiniItem>? _miniRow;
+    private bool _miniRowFresh;
+
     // Reorder animation: card id -> (from top, to top, started at).
     private readonly Dictionary<string, (float From, float To, DateTime At)> _cardAnim = new();
     private string? _arrowFlashId;
@@ -266,6 +299,22 @@ public sealed class IslandShell
     private string? _cardChromeHover;
     private string? _cardChromeLit;
     private double _cardChromeAlpha;
+
+    // Card sheen is the same top-to-bottom fade on every slip; only its colour
+    // changes with the theme. Keep the gradient in unit space and scale the
+    // canvas for the fill, instead of building eleven shaders and paints on
+    // every repaint while the panel animates.
+    private SKShader? _cardSheenShader;
+    private SKPaint? _cardSheenPaint;
+    private SKColor _cardSheenColor;
+    private bool _cardSheenValid;
+
+    // Card edge gradients run from a card's own top to its bottom, so a still
+    // card can reuse one across frames. The cache is small and cleared with
+    // the theme; the scroll and reorder paths simply miss and rebuild.
+    private const int EdgeShaderCacheLimit = 32;
+    private readonly Dictionary<(float Y, float H, SKColor Top, SKColor Bottom), SKShader> _edgeShaders = new();
+    private SKPaint? _cardEdgePaint;
 
     /// <summary>How long a reorder arrow keeps its accent flash.</summary>
     private static readonly TimeSpan ArrowFlashLifetime = TimeSpan.FromSeconds(0.4);
@@ -445,11 +494,42 @@ public sealed class IslandShell
     /// repaint (theme/accent/Windows-appearance changes).</summary>
     public void ApplyTheme()
     {
+        if (_disposed) return;
         _resolvedTheme = _themeService.Resolve(CurrentSettings);
         ShellUi.Theme = _resolvedTheme;
         _clipboardHintLines = null;
         _clipboardHintLinesWidth = -1;
+        // The cached gradients hold the previous palette's colours. Release
+        // them now rather than leaving a palette's worth of shaders alive
+        // until the cache happens to fill.
+        ReleaseGradients();
         MarkDataDirty();
+    }
+
+    /// <summary>Release the cached card gradients. Called when the palette
+    /// changes and when the shell closes; one owner keeps the two entry points
+    /// from drifting.</summary>
+    private void ReleaseGradients()
+    {
+        _cardSheenPaint?.Dispose();
+        _cardSheenPaint = null;
+        _cardSheenShader?.Dispose();
+        _cardSheenShader = null;
+        _cardSheenValid = false;
+        _cardEdgePaint?.Dispose();
+        _cardEdgePaint = null;
+        foreach (var shader in _edgeShaders.Values) shader.Dispose();
+        _edgeShaders.Clear();
+    }
+
+    /// <summary>Release the native paint state the shell caches between
+    /// frames. The overlay window calls this on close; a discarded shell would
+    /// otherwise leave its shaders to the finalizer.</summary>
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        ReleaseGradients();
     }
 
     // ------------------------------------------------- idle-paint state
@@ -505,7 +585,19 @@ public sealed class IslandShell
         return dirty;
     }
 
-    private void MarkDataDirty() => _dataDirty = true;
+    /// <summary>Request a repaint without claiming any data changed — for
+    /// animation steps (scrolling, crossfades) that move pixels but cannot
+    /// change the mini row's measurements.</summary>
+    private void MarkPaintDirty() => _dataDirty = true;
+
+    private void MarkDataDirty()
+    {
+        MarkPaintDirty();
+        // A data change can change the row's chips or width. Invalidate here
+        // as well as at the top of Tick so a repaint between ticks cannot
+        // reuse a row that no longer matches the pill.
+        _miniRowFresh = false;
+    }
 
     // -------------------------------------------------------------- data set
 
@@ -513,6 +605,11 @@ public sealed class IslandShell
     {
         CanvasWidth = widthDip;
         CanvasHeight = heightDip;
+        // The row's clamped width and marquee decision depend on the canvas;
+        // a resize repaint before the next Tick must not reuse the old one.
+        // Geometry also has to re-seat under the stationary pointer.
+        _miniRowFresh = false;
+        _viewGeometryDirty = true;
     }
 
     /// <summary>Tell the shell where the usable screen ends vertically, so a
@@ -558,14 +655,14 @@ public sealed class IslandShell
         {
             _ledHovered = true;
             _ledHoverAt = DateTime.UtcNow;
-            MarkDataDirty();
+            MarkPaintDirty();
         }
         else if (!overLed && _ledHovered)
         {
             // Leaving has to repaint too: the tooltip is part of the frame, so
             // without this it would stay on screen until something else drew.
             _ledHovered = false;
-            MarkDataDirty();
+            MarkPaintDirty();
         }
 
         UpdateCardChrome(xDip, yDip);
@@ -585,7 +682,8 @@ public sealed class IslandShell
             _cardChromeLit = hovered;
             _cardChromeAlpha = 0;
         }
-        MarkDataDirty();
+        // Hover is paint state only; the mini row's measurements cannot change.
+        MarkPaintDirty();
     }
 
     /// <summary>Ease the lit card's controls in or out. Leaving keeps the lit id
@@ -825,6 +923,17 @@ public sealed class IslandShell
 
     public void Tick(double deltaTime)
     {
+        _miniRowFresh = false;
+        // Geometry can slide a card under a stationary pointer. Refresh the
+        // lit card on every frame the view moves, including the frame the
+        // spring settles, then stop so an idle panel does no layout work.
+        var lastX = _x;
+        var lastY = _y;
+        var wasViewMoving = _viewGeometryDirty ||
+                            _sizeAnimating ||
+                            _blend is > 0.001 and < 0.999 ||
+                            _cardAnim.Count > 0 ||
+                            _panelScroll != _panelScrollTarget;
         if (_paused)
         {
             _toasts.Clear();
@@ -882,13 +991,12 @@ public sealed class IslandShell
         if (Math.Abs(_panelScrollTarget - _panelScroll) > 0.25)
         {
             _panelScroll += (_panelScrollTarget - _panelScroll) * Math.Min(1, deltaTime * 20);
-            MarkDataDirty();
-            UpdateCardChrome(_pointerX, _pointerY);
+            MarkPaintDirty();
         }
         else if (_panelScroll != _panelScrollTarget)
         {
             _panelScroll = _panelScrollTarget;
-            MarkDataDirty();
+            MarkPaintDirty();
         }
         // Fully closed: the next open starts at the top of the stack.
         if (_blend < 0.05 && (_panelScroll != 0 || _panelScrollTarget != 0 || _panelScrollDragging))
@@ -897,6 +1005,16 @@ public sealed class IslandShell
             _panelScrollTarget = 0;
             _panelScrollDragging = false;
         }
+
+        var viewMoving = _viewGeometryDirty ||
+                         Math.Abs(_x - lastX) > 0.01 ||
+                         Math.Abs(_y - lastY) > 0.01 ||
+                         _sizeAnimating ||
+                         _blend is > 0.001 and < 0.999 ||
+                         _cardAnim.Count > 0 ||
+                         _panelScroll != _panelScrollTarget;
+        if (wasViewMoving || viewMoving) UpdateCardChrome(_pointerX, _pointerY);
+        _viewGeometryDirty = false;
     }
 
     private void OnPhaseComplete(FocusTimerCompletion completion)
@@ -1059,7 +1177,7 @@ public sealed class IslandShell
             // mid-flight (side pills' capsules slide away from the panel and
             // back, which used to loop forever), and the same geometry holds
             // the panel open over the pill's own footprint on collapse.
-            var mini = MiniTarget();
+            var mini = miniTarget;
             double restX, restY;
             if (Vertical)
             {
@@ -1290,10 +1408,13 @@ public sealed class IslandShell
     /// +66 for the first card, each card's height and the 12px gaps, with no
     /// trailing gap. Mirrors PanelCards so the range cannot disagree with the
     /// paint.</summary>
-    private double PanelContentExtent(WinotchSettings settings)
+    private double PanelContentExtent(WinotchSettings settings) =>
+        PanelContentExtent(PanelColumns(settings));
+
+    private static double PanelContentExtent(List<List<(string Id, float Height)>> columns)
     {
         var extent = 0.0;
-        foreach (var column in PanelColumns(settings))
+        foreach (var column in columns)
         {
             if (column.Count == 0) continue;
             var bottom = (double)PanelFirstCardTop;
@@ -1548,11 +1669,8 @@ public sealed class IslandShell
 
         // Island body: clip to silhouette, fill, crossfade content layers.
         canvas.Save();
-        using (var path = new SKPath())
+        canvas.ClipRoundRect(new SKRoundRect(rect, (float)radius), SKClipOperation.Intersect, true);
         {
-            path.AddRoundRect(rect, (float)radius, (float)radius);
-            canvas.ClipPath(path, SKClipOperation.Intersect, antialias: true);
-
             var surface = appearance.Surface;
             var glass = surface != SurfaceMode.Solid;
             // Glass is more see-through than its slider suggests (the 0.9
@@ -1706,6 +1824,8 @@ public sealed class IslandShell
     /// (playing/call always take over the strip).</summary>
     private List<MiniItem> BuildMiniRow()
     {
+        if (_miniRowFresh && _miniRow is { } cachedRow) return cachedRow;
+
         var settings = CurrentSettings;
         var items = new List<MiniItem> { new(MiniKind.Led, 10) };
         var idle = settings.Appearance.IdleContent;
@@ -1799,6 +1919,8 @@ public sealed class IslandShell
                 break;
             }
         }
+        _miniRow = items;
+        _miniRowFresh = true;
         return items;
     }
 
@@ -2153,11 +2275,11 @@ public sealed class IslandShell
         DrawIconButton(canvas, right - 52, headerCy, "\uE713", OpenSettingsRequested);
         DrawIconButton(canvas, right - 80, headerCy, "\uE710", () => _addMenuOpen = !_addMenuOpen);
 
-        // One layout pass for the range, the clamp and the indicator: walking
-        // the stack three times for the same numbers was only a way for them
-        // to disagree.
+        // One column pass feeds the extent and the cards; the panel height
+        // still has its own split because hidden widgets keep their gap there.
+        var columns = PanelColumns(settings);
         var panelHeight = ExpandedHeight(settings);
-        var contentExtent = PanelContentExtent(settings);
+        var contentExtent = PanelContentExtent(columns);
         var scrollRange = Math.Max(0, contentExtent -
             (panelHeight - PanelBottomPad - PanelScrollBreathing));
         if (_panelScroll > scrollRange) _panelScroll = scrollRange;
@@ -2175,9 +2297,8 @@ public sealed class IslandShell
         try
         {
             // Widget cards in persisted order. The add menu floats above them.
-            foreach (var (id, cardLeft, top, cardWidth, _) in PanelCards())
+            foreach (var (id, cardLeft, top, cardWidth, cardH) in PanelCards(columns))
             {
-                var cardH = WidgetCardHeight(id, settings);
                 if (cardH <= 0) continue;
                 var ftop = CardTop(id, top);
                 // A card entirely outside the band has nothing to paint and no
@@ -2968,11 +3089,7 @@ public sealed class IslandShell
         if (media.ArtBase64 is { Length: > 0 } artB64 && TryGetArt(artB64, (int)artSize, out var art))
         {
             canvas.Save();
-            using (var clip = new SKPath())
-            {
-                clip.AddRoundRect(artRect, 8, 8);
-                canvas.ClipPath(clip, SKClipOperation.Intersect, true);
-            }
+            canvas.ClipRoundRect(new SKRoundRect(artRect, 8), SKClipOperation.Intersect, true);
             canvas.DrawBitmap(art!, artRect);
             canvas.Restore();
         }
@@ -3042,11 +3159,7 @@ public sealed class IslandShell
         if (media.ArtBase64 is { Length: > 0 } artB64 && TryGetArt(artB64, 54, out var art))
         {
             canvas.Save();
-            using (var clip = new SKPath())
-            {
-                clip.AddRoundRect(artRect, 9, 9);
-                canvas.ClipPath(clip, SKClipOperation.Intersect, true);
-            }
+            canvas.ClipRoundRect(new SKRoundRect(artRect, 9), SKClipOperation.Intersect, true);
             canvas.DrawBitmap(art!, artRect);
             canvas.Restore();
         }
@@ -3151,11 +3264,7 @@ public sealed class IslandShell
         if (media.ArtBase64 is { Length: > 0 } artB64 && TryGetArt(artB64, 20, out var artThumb))
         {
             canvas.Save();
-            using (var clip = new SKPath())
-            {
-                clip.AddRoundRect(art, 5, 5);
-                canvas.ClipPath(clip, SKClipOperation.Intersect, true);
-            }
+            canvas.ClipRoundRect(new SKRoundRect(art, 5), SKClipOperation.Intersect, true);
             using (var dim = ShellUi.Fill(ShellUi.Fade(Col.White, opacity)))
             {
                 canvas.DrawBitmap(artThumb!, art, dim);
@@ -3573,12 +3682,14 @@ public sealed class IslandShell
     /// renderer and hit-testing so they can never disagree; the top offset
     /// (panel top + 66 = pad 14 + header 48 + gap 4) and the 12px inter-card
     /// gap mirror DrawPanel and ExpandedHeight exactly.</summary>
-    private IEnumerable<(string Id, float Left, float Top, float Width, float Height)> PanelCards()
+    private IEnumerable<(string Id, float Left, float Top, float Width, float Height)> PanelCards() =>
+        PanelCards(PanelColumns(CurrentSettings));
+
+    private IEnumerable<(string Id, float Left, float Top, float Width, float Height)> PanelCards(
+        List<List<(string Id, float Height)>> columns)
     {
-        var settings = CurrentSettings;
         var top0 = (float)(_y + PanelFirstCardTop - _panelScroll);
         var rects = ColumnRects((float)_x, (float)_w);
-        var columns = PanelColumns(settings);
         for (var c = 0; c < columns.Count && c < rects.Length; c++)
         {
             var yCursor = top0;
@@ -3808,18 +3919,15 @@ public sealed class IslandShell
             var face = new SKRect(x, y, x + w, y + h);
             var sheenHeight = Math.Min(h * 0.45f, 44f);
             canvas.Save();
-            using (var clip = new SKPath())
+            canvas.ClipRoundRect(new SKRoundRect(face, radius), SKClipOperation.Intersect, true);
+            if (sheenHeight > 0)
             {
-                clip.AddRoundRect(face, radius, radius);
-                canvas.ClipPath(clip, SKClipOperation.Intersect, antialias: true);
-            }
-            using (var sheenShader = SKShader.CreateLinearGradient(
-                new SKPoint(0, y), new SKPoint(0, y + sheenHeight),
-                new[] { ShellUi.Fade(ShellUi.Text, 0.035).ToSk(), ShellUi.Fade(ShellUi.Text, 0).ToSk() },
-                new[] { 0f, 1f }, SKShaderTileMode.Clamp))
-            using (var sheen = new SKPaint { Shader = sheenShader, IsAntialias = true })
-            {
-                canvas.DrawRect(new SKRect(x, y, x + w, y + sheenHeight), sheen);
+                // Unit-space shader stretched over the card: no per-frame
+                // gradient objects, and the clip stays in screen space.
+                var sheen = CardSheen();
+                canvas.Translate(0, y);
+                canvas.Scale(1, sheenHeight);
+                canvas.DrawRect(new SKRect(x, 0, x + w, 1), sheen);
             }
             canvas.Restore();
 
@@ -3832,24 +3940,16 @@ public sealed class IslandShell
                 if (IsPressed(face)) FillRound(canvas, x, y, w, h, radius, PressVeil);
             }
 
-            // Keep the gradient objects owned: a shader assigned to a paint is
-            // a separate native object, and eleven cards repainting through a
-            // fade would otherwise leave them to the finalizer.
-            using var edgeShader = SKShader.CreateLinearGradient(
-                new SKPoint(0, y), new SKPoint(0, y + h),
-                new[]
-                {
-                    ShellUi.Fade(ShellUi.Text, 0.13).ToSk(),
-                    ShellUi.Fade(ShellUi.Stroke, 0.34).ToSk(),
-                },
-                new[] { 0f, 1f }, SKShaderTileMode.Clamp);
-            using var edge = new SKPaint
+            // The edge is the same gradient for a still card; keep both the
+            // shader and the stroke paint rather than rebuilding eleven of
+            // each on every repaint.
+            var edge = _cardEdgePaint ??= new SKPaint
             {
                 Style = SKPaintStyle.Stroke,
-                StrokeWidth = borderWidth,
                 IsAntialias = true,
-                Shader = edgeShader,
             };
+            edge.StrokeWidth = borderWidth;
+            edge.Shader = CardEdgeShader(y, h);
             canvas.DrawRoundRect(x, y, w, h, radius, radius, edge);
             return;
         }
@@ -3857,6 +3957,48 @@ public sealed class IslandShell
         // paper edge; both radius and edge weight track this card's scale.
         GlossyGlass.DrawCard(canvas, new SKRect(x, y, x + w, y + h), radius, Glass,
             strokeWidth: borderWidth);
+    }
+
+    /// <summary>The card's top sheen, cached per palette. The gradient runs
+    /// from the card's top edge to its sheen height in unit space; callers
+    /// translate and scale the canvas before filling so one shader serves
+    /// every card and every frame.</summary>
+    private SKShader CardEdgeShader(float y, float h)
+    {
+        var top = ShellUi.Fade(ShellUi.Text, 0.13).ToSk();
+        var bottom = ShellUi.Fade(ShellUi.Stroke, 0.34).ToSk();
+        var key = (y, h, top, bottom);
+        if (_edgeShaders.TryGetValue(key, out var cached)) return cached;
+
+        if (_edgeShaders.Count >= EdgeShaderCacheLimit)
+        {
+            foreach (var old in _edgeShaders.Values) old.Dispose();
+            _edgeShaders.Clear();
+        }
+
+        var shader = SKShader.CreateLinearGradient(
+            new SKPoint(0, y), new SKPoint(0, y + h),
+            new[] { top, bottom }, new[] { 0f, 1f }, SKShaderTileMode.Clamp);
+        _edgeShaders[key] = shader;
+        return shader;
+    }
+
+    private SKPaint CardSheen()
+    {
+        var color = ShellUi.Text.ToSk();
+        if (!_cardSheenValid || _cardSheenColor != color)
+        {
+            _cardSheenPaint?.Dispose();
+            _cardSheenShader?.Dispose();
+            _cardSheenShader = SKShader.CreateLinearGradient(
+                new SKPoint(0, 0), new SKPoint(0, 1),
+                new[] { ShellUi.Fade(ShellUi.Text, 0.035).ToSk(), ShellUi.Fade(ShellUi.Text, 0).ToSk() },
+                new[] { 0f, 1f }, SKShaderTileMode.Clamp);
+            _cardSheenPaint = new SKPaint { Shader = _cardSheenShader, IsAntialias = true };
+            _cardSheenColor = color;
+            _cardSheenValid = true;
+        }
+        return _cardSheenPaint!;
     }
 
     /// <summary>Whether the pointer is inside a rect in the frame currently

@@ -18,6 +18,24 @@ public static class TextKit
         new(StringComparer.OrdinalIgnoreCase);
     private static readonly AsyncLocal<(SKTypeface Regular, SKTypeface Semibold, SKTypeface Bold)?> ScopedFaces = new();
 
+    // Measuring and splitting text are pure work, and an animating panel asks
+    // for the same strings every frame. Memoise both per thread and reuse one
+    // measuring paint: creating a native paint per glyph was the render
+    // thread's largest source of churn. The caches are bounded and cheap to
+    // clear; a different face changes the key, so a font switch cannot read a
+    // stale width.
+    private const int MeasureCacheLimit = 4096;
+    private const int ElementCacheLimit = 1024;
+    private const int EllipsizeCacheLimit = 2048;
+    [ThreadStatic] private static Dictionary<(string Text, float Size, SKTypeface Face), float>? _measureCache;
+    [ThreadStatic] private static Dictionary<string, string[]>? _elementCache;
+    [ThreadStatic] private static Dictionary<(string Text, float MaxWidth, float Size, SKTypeface Face), string>? _ellipsizeCache;
+    [ThreadStatic] private static SKPaint? _measurePaint;
+    [ThreadStatic] private static SKPaint? _textPaint;
+    [ThreadStatic] private static string? _scopeFamily;
+    [ThreadStatic] private static string? _scopeFile;
+    [ThreadStatic] private static (SKTypeface Regular, SKTypeface Semibold, SKTypeface Bold)? _scopeFaces;
+
     static TextKit()
     {
         SetUiFamily("Segoe UI Variable Text");
@@ -83,10 +101,27 @@ public static class TextKit
     public static IDisposable UseFontFamily(string family, string? fontFile = null)
     {
         var previous = ScopedFaces.Value;
-        lock (FontGate)
+        (SKTypeface Regular, SKTypeface Semibold, SKTypeface Bold) faces;
+        // The panel opens one scope per card, all with the same family. Keep
+        // the last resolution per thread so the repeated calls do not take the
+        // lock or build a dictionary key string every frame.
+        if (_scopeFaces is { } cached &&
+            string.Equals(_scopeFamily, family, StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(_scopeFile, fontFile, StringComparison.OrdinalIgnoreCase))
         {
-            ScopedFaces.Value = ResolveFacesCached(family, fontFile);
+            faces = cached;
         }
+        else
+        {
+            lock (FontGate)
+            {
+                faces = ResolveFacesCached(family, fontFile);
+            }
+            _scopeFamily = family;
+            _scopeFile = fontFile;
+            _scopeFaces = faces;
+        }
+        ScopedFaces.Value = faces;
         return new FontScope(previous);
     }
 
@@ -151,8 +186,21 @@ public static class TextKit
     public static float Measure(string text, float size, SKTypeface? face = null)
     {
         if (string.IsNullOrEmpty(text)) return 0;
-        using var paint = NewPaint(size, face ?? Regular, Col.White);
-        return paint.MeasureText(text);
+        face ??= Regular;
+
+        var cache = _measureCache ??= new();
+        var key = (text, size, face);
+        if (cache.TryGetValue(key, out var width)) return width;
+
+        var paint = _measurePaint ??= new SKPaint { IsAntialias = true };
+        paint.Typeface = face;
+        paint.TextSize = size;
+        paint.Color = SKColors.White;
+        width = paint.MeasureText(text);
+
+        if (cache.Count >= MeasureCacheLimit) cache.Clear();
+        cache[key] = width;
+        return width;
     }
 
     public static SKPaint NewPaint(float textSize, SKTypeface face, Col color) =>
@@ -164,6 +212,18 @@ public static class TextKit
             IsAntialias = true,
         };
 
+    /// <summary>One paint per render thread, reused by every text draw. A
+    /// SkiaSharp paint wraps a native allocation; a fresh one per glyph or line
+    /// cost more than the draws themselves on the CPU surface.</summary>
+    private static SKPaint PaintFor(SKTypeface face, float size, Col color)
+    {
+        var paint = _textPaint ??= new SKPaint { IsAntialias = true };
+        paint.Typeface = face;
+        paint.TextSize = size;
+        paint.Color = color.ToSk();
+        return paint;
+    }
+
     /// <summary>Draw text left-aligned; (x, y) is the top-left of the text box.
     ///
     /// <paramref name="tracking"/> is letter spacing in pixels. Small caps
@@ -174,7 +234,7 @@ public static class TextKit
         float size, Col color, SKTypeface? face = null, float tracking = 0)
     {
         if (string.IsNullOrEmpty(text)) return;
-        using var paint = NewPaint(size, face ?? Regular, color);
+        var paint = PaintFor(face ?? Regular, size, color);
         var baseline = y - paint.FontMetrics.Ascent;
         if (Math.Abs(tracking) < 0.01f)
         {
@@ -190,11 +250,10 @@ public static class TextKit
     public static float MeasureTracked(string text, float size, SKTypeface face, float tracking)
     {
         if (string.IsNullOrEmpty(text)) return 0;
-        using var paint = NewPaint(size, face, Col.White);
-        if (Math.Abs(tracking) < 0.01f) return paint.MeasureText(text);
+        if (Math.Abs(tracking) < 0.01f) return Measure(text, size, face);
         var glyphs = TextElements(text);
-        var total = tracking * (glyphs.Count - 1);
-        foreach (var glyph in glyphs) total += paint.MeasureText(glyph);
+        var total = tracking * (glyphs.Length - 1);
+        foreach (var glyph in glyphs) total += Measure(glyph, size, face);
         return total;
     }
 
@@ -202,23 +261,33 @@ public static class TextKit
     /// element's own width plus the tracking. Text elements rather than chars:
     /// a surrogate pair or a letter with its combining mark is one glyph run,
     /// and drawing its halves separately produces two broken marks.</summary>
-    private static void DrawRun(SKCanvas canvas, SKPaint paint, List<string> glyphs,
+    private static void DrawRun(SKCanvas canvas, SKPaint paint, string[] glyphs,
         float x, float baseline, float tracking)
     {
-        for (var i = 0; i < glyphs.Count; i++)
+        for (var i = 0; i < glyphs.Length; i++)
         {
             canvas.DrawText(glyphs[i], x, baseline, paint);
-            x += paint.MeasureText(glyphs[i]) + tracking;
+            x += Measure(glyphs[i], paint.TextSize, paint.Typeface) + tracking;
         }
     }
 
-    /// <summary>Split text into its glyph runs (see <see cref="DrawRun"/>).</summary>
-    private static List<string> TextElements(string text)
+    /// <summary>Split text into its glyph runs (see <see cref="DrawRun"/>).
+    /// Cached: tracked captions redraw every frame while the panel animates,
+    /// and a grapheme walk plus a list of substrings per label per frame is
+    /// exactly the churn that makes the overlay feel sticky.</summary>
+    private static string[] TextElements(string text)
     {
+        var cache = _elementCache ??= new(StringComparer.Ordinal);
+        if (cache.TryGetValue(text, out var cached)) return cached;
+
         var glyphs = new List<string>();
         var walker = StringInfo.GetTextElementEnumerator(text);
         while (walker.MoveNext()) glyphs.Add((string)walker.Current);
-        return glyphs;
+
+        var array = glyphs.ToArray();
+        if (cache.Count >= ElementCacheLimit) cache.Clear();
+        cache[text] = array;
+        return array;
     }
 
     /// <summary>Draw text left-aligned on x with its line centred on centerY —
@@ -229,7 +298,7 @@ public static class TextKit
         float size, Col color, SKTypeface? face = null)
     {
         if (string.IsNullOrEmpty(text)) return;
-        using var paint = NewPaint(size, face ?? Regular, color);
+        var paint = PaintFor(face ?? Regular, size, color);
         var metrics = paint.FontMetrics;
         var baseline = centerY - (metrics.Ascent + metrics.Descent) / 2;
         canvas.DrawText(text, x, baseline, paint);
@@ -248,13 +317,14 @@ public static class TextKit
         float size, Col color, SKTypeface? face = null, float tracking = 0)
     {
         if (string.IsNullOrEmpty(text)) return;
-        using var paint = NewPaint(size, face ?? Regular, color);
+        var typeface = face ?? Regular;
+        var paint = PaintFor(typeface, size, color);
         var metrics = paint.FontMetrics;
         var baseline = centerY - (metrics.Ascent + metrics.Descent) / 2;
 
         if (Math.Abs(tracking) < 0.01f)
         {
-            var width = paint.MeasureText(text);
+            var width = Measure(text, size, typeface);
             canvas.DrawText(text, centerX - width / 2, baseline, paint);
             return;
         }
@@ -265,8 +335,8 @@ public static class TextKit
         // whole string's measure includes kerning that per-glyph placement does
         // not, so using it here would bias the block a pixel or two off centre.
         var glyphs = TextElements(text);
-        var total = tracking * (glyphs.Count - 1);
-        foreach (var glyph in glyphs) total += paint.MeasureText(glyph);
+        var total = tracking * (glyphs.Length - 1);
+        foreach (var glyph in glyphs) total += Measure(glyph, size, typeface);
         DrawRun(canvas, paint, glyphs, centerX - total / 2, baseline, tracking);
     }
 
@@ -289,7 +359,7 @@ public static class TextKit
 
     public static float LineHeight(float size, SKTypeface? face = null)
     {
-        using var paint = NewPaint(size, face ?? Regular, Col.White);
+        var paint = PaintFor(face ?? Regular, size, Col.White);
         var metrics = paint.FontMetrics;
         return metrics.Descent - metrics.Ascent;
     }
@@ -299,18 +369,35 @@ public static class TextKit
     /// strings without dragging in the app palette.</summary>
     public static string Ellipsize(string text, float maxWidth, float size, SKTypeface? face = null)
     {
-        if (Measure(text, size, face) <= maxWidth) return text;
-        const string ellipsis = "\u2026";
-        var ellipsisWidth = Measure(ellipsis, size, face);
-        var budget = Math.Max(1, maxWidth - ellipsisWidth);
-        for (var len = text.Length - 1; len > 0; len--)
+        face ??= Regular;
+        var cache = _ellipsizeCache ??= new();
+        var key = (text, maxWidth, size, face);
+        // The fitted result is what every repaint needs. Without this memo the
+        // loop below re-creates and re-hashes every prefix on each frame for a
+        // long track title or calendar line, even though the measure cache
+        // makes the measurements themselves cheap.
+        if (cache.TryGetValue(key, out var fitted)) return fitted;
+
+        var result = text;
+        if (Measure(text, size, face) > maxWidth)
         {
-            var candidate = text[..len];
-            if (Measure(candidate, size, face) <= budget)
+            const string ellipsis = "\u2026";
+            var ellipsisWidth = Measure(ellipsis, size, face);
+            var budget = Math.Max(1, maxWidth - ellipsisWidth);
+            result = ellipsis;
+            for (var len = text.Length - 1; len > 0; len--)
             {
-                return candidate.TrimEnd() + ellipsis;
+                var candidate = text[..len];
+                if (Measure(candidate, size, face) <= budget)
+                {
+                    result = candidate.TrimEnd() + ellipsis;
+                    break;
+                }
             }
         }
-        return ellipsis;
+
+        if (cache.Count >= EllipsizeCacheLimit) cache.Clear();
+        cache[key] = result;
+        return result;
     }
 }
