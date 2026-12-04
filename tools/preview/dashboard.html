@@ -598,7 +598,7 @@
           <span class="phase">Deep Work</span>
         </div>
       </div>
-      <p class="timer-note">Ends at 4:01 PM</p>
+      <p class="timer-note">Ends at 10:36 AM</p>
       <div class="transport">
         <button class="disc" id="toggle" type="button" aria-label="Pause session" aria-pressed="false">
           <svg class="i-pause" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
@@ -824,6 +824,9 @@
 
     const BLOCK = 50 * 60;
     const SESSIONS = 4;
+    // The calendar's next event: a focus block stops at its start instead of
+    // running through it.
+    const MEETING_START = new Date(2026, 11, 4, 11, 0, 0).getTime();
     const headMeta = document.querySelector('.card-focus .head-meta');
     const note = document.querySelector('.timer-note');
 
@@ -837,15 +840,19 @@
     let remaining = shortened ? block : 18 * 60 + 42;
     // 10:18 now: 18:42 left of this block ends at 10:36, and the 11:00
     // meeting in the calendar card is 42 minutes away, as its meta says.
-    let endsAt = shortened ? new Date(Date.now() + remaining * 1000) : new Date(2026, 11, 4, 10, 36, 0);
+    let endsAt = new Date(2026, 11, 4, 10, 36, 0);
+    // The ?session hook runs inside the mock's world too: it starts at the same
+    // 10:18 and only moves a few seconds forward.
+    if (shortened) endsAt = new Date(new Date(2026, 11, 4, 10, 18, 0).getTime() + remaining * 1000);
     let session = 3;
+    let sessionLength = block;
     let running = true;
 
-    const paintGlyphs = () => {
+    const paintClock = () => {
       const minutes = String(Math.floor(remaining / 60)).padStart(2, '0');
       const seconds = String(remaining % 60).padStart(2, '0');
       countdown.textContent = minutes + ':' + seconds;
-      ring.style.strokeDashoffset = String((remaining / block) * 100);
+      ring.style.strokeDashoffset = String((remaining / sessionLength) * 100);
     };
 
     const paintState = () => {
@@ -857,7 +864,7 @@
     };
 
     const paint = () => {
-      paintGlyphs();
+      paintClock();
       paintState();
     };
 
@@ -867,7 +874,7 @@
     setInterval(() => {
       if (!running || remaining === 0) return;
       remaining -= 1;
-      paintGlyphs();
+      paintClock();
       if (remaining === 0) {
         running = false;
         paintState();
@@ -876,8 +883,14 @@
 
     toggle.addEventListener('click', () => {
       if (remaining === 0) {
-        endsAt = new Date(Date.now() + block * 1000);
-        remaining = block;
+        // Resume restarts this block on the mock's clock and still stops it at
+        // the calendar's 11:00 meeting.
+        const now = endsAt.getTime();
+        const end = now + block * 1000;
+        const nextEnd = shortened || now >= MEETING_START ? end : Math.min(end, MEETING_START);
+        sessionLength = Math.round((nextEnd - now) / 1000);
+        remaining = sessionLength;
+        endsAt = new Date(nextEnd);
         running = true;
       } else {
         running = !running;
@@ -885,12 +898,16 @@
       paint();
     });
 
-    // Skip starts the next block of the day; the counter and end time follow it.
+    // Skip starts the next block of the day, but stops it at the calendar's
+    // 11:00 meeting instead of running through it.
     skip.addEventListener('click', () => {
       const now = endsAt.getTime() - remaining * 1000;
       session = (session % SESSIONS) + 1;
-      remaining = block;
-      endsAt = new Date(now + block * 1000);
+      const end = now + block * 1000;
+      const nextEnd = shortened || now >= MEETING_START ? end : Math.min(end, MEETING_START);
+      sessionLength = Math.round((nextEnd - now) / 1000);
+      remaining = sessionLength;
+      endsAt = new Date(nextEnd);
       running = true;
       paint();
     });
