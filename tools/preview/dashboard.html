@@ -136,6 +136,7 @@
     font-variant-numeric: tabular-nums;
   }
   .meta .hair { width: 1px; height: 12px; background: var(--line-strong); }
+  .sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
   .battery { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-3); }
   .battery svg { width: 20px; height: 10px; }
   .net { width: 15px; height: 12px; color: var(--ink-3); }
@@ -532,6 +533,23 @@
 </style>
 </head>
 <body>
+<svg class="sprite" aria-hidden="true" focusable="false">
+  <symbol id="i-copy" viewBox="0 0 16 16">
+    <g fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round">
+      <rect x="5.2" y="5.2" width="7" height="7" rx="1.6" />
+      <path d="M10.8 3.4H5.6a2.2 2.2 0 0 0-2.2 2.2v5.2" />
+    </g>
+  </symbol>
+  <symbol id="i-check" viewBox="0 0 16 16">
+    <path d="m3.6 8.4 3 3 6-6.4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" />
+  </symbol>
+  <symbol id="i-sun" viewBox="0 0 16 16">
+    <g fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round">
+      <circle cx="8" cy="8" r="3.3" />
+      <path d="M8 1.9v1.3M8 12.8v1.3M1.9 8h1.3M12.8 8h1.3" />
+    </g>
+  </symbol>
+</svg>
 <main class="widget" aria-label="Desk widget — Today">
   <header class="bar">
     <nav class="crumbs" aria-label="Breadcrumb">
@@ -647,7 +665,7 @@
           <p class="meeting-title">Product Review</p>
           <p class="meeting-meta">Studio 3 · 45 min</p>
         </div>
-        <div class="attendees" aria-label="4 attendees">
+        <div class="attendees" aria-label="5 attendees">
           <div class="stack" aria-hidden="true">
             <span class="avatar a1">MK</span>
             <span class="avatar a2">JR</span>
@@ -689,18 +707,12 @@
       <div class="forecast">
         <div class="fc" aria-label="11 AM, 68 degrees, sunny">
           <span class="fc-time">11 AM</span>
-          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" aria-hidden="true">
-            <circle cx="8" cy="8" r="3.3" />
-            <path d="M8 1.9v1.3M8 12.8v1.3M1.9 8h1.3M12.8 8h1.3" />
-          </svg>
+          <svg viewBox="0 0 16 16" aria-hidden="true"><use href="#i-sun" /></svg>
           <b>68°</b>
         </div>
         <div class="fc" aria-label="12 PM, 67 degrees, sunny">
           <span class="fc-time">12 PM</span>
-          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" aria-hidden="true">
-            <circle cx="8" cy="8" r="3.3" />
-            <path d="M8 1.9v1.3M8 12.8v1.3M1.9 8h1.3M12.8 8h1.3" />
-          </svg>
+          <svg viewBox="0 0 16 16" aria-hidden="true"><use href="#i-sun" /></svg>
           <b>67°</b>
         </div>
         <div class="fc" aria-label="1 PM, 64 degrees, cloudy">
@@ -728,13 +740,8 @@
             <span class="clip-time">2m ago</span>
           </div>
           <button class="copy" type="button" aria-label="Copy npm run build" data-copy="npm run build">
-            <svg class="i-glyph" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" aria-hidden="true">
-              <rect x="5.2" y="5.2" width="7" height="7" rx="1.6" />
-              <path d="M10.8 3.4H5.6a2.2 2.2 0 0 0-2.2 2.2v5.2" />
-            </svg>
-            <svg class="i-check" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="m3.6 8.4 3 3 6-6.4" />
-            </svg>
+            <svg class="i-glyph" viewBox="0 0 16 16" aria-hidden="true"><use href="#i-copy" /></svg>
+            <svg class="i-check" viewBox="0 0 16 16" aria-hidden="true"><use href="#i-check" /></svg>
           </button>
         </div>
         <div class="clip">
@@ -743,13 +750,8 @@
             <span class="clip-time">6m ago</span>
           </div>
           <button class="copy" type="button" aria-label="Copy rgb(24, 24, 27)" data-copy="rgb(24, 24, 27)">
-            <svg class="i-glyph" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" aria-hidden="true">
-              <rect x="5.2" y="5.2" width="7" height="7" rx="1.6" />
-              <path d="M10.8 3.4H5.6a2.2 2.2 0 0 0-2.2 2.2v5.2" />
-            </svg>
-            <svg class="i-check" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="m3.6 8.4 3 3 6-6.4" />
-            </svg>
+            <svg class="i-glyph" viewBox="0 0 16 16" aria-hidden="true"><use href="#i-copy" /></svg>
+            <svg class="i-check" viewBox="0 0 16 16" aria-hidden="true"><use href="#i-check" /></svg>
           </button>
         </div>
         <div class="clip">
@@ -758,13 +760,8 @@
             <span class="clip-time">12m ago</span>
           </div>
           <button class="copy" type="button" aria-label="Copy GitHub repository URL" data-copy="https://github.com/xXNeilplayzXx/Winotch">
-            <svg class="i-glyph" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" aria-hidden="true">
-              <rect x="5.2" y="5.2" width="7" height="7" rx="1.6" />
-              <path d="M10.8 3.4H5.6a2.2 2.2 0 0 0-2.2 2.2v5.2" />
-            </svg>
-            <svg class="i-check" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="m3.6 8.4 3 3 6-6.4" />
-            </svg>
+            <svg class="i-glyph" viewBox="0 0 16 16" aria-hidden="true"><use href="#i-copy" /></svg>
+            <svg class="i-check" viewBox="0 0 16 16" aria-hidden="true"><use href="#i-check" /></svg>
           </button>
         </div>
       </div>
@@ -838,7 +835,9 @@
     const toClock = (date) => date.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
 
     let remaining = shortened ? block : 18 * 60 + 42;
-    let endsAt = shortened ? new Date(Date.now() + remaining * 1000) : new Date(2026, 11, 4, 16, 1, 0);
+    // 10:18 now: 18:42 left of this block ends at 10:36, and the 11:00
+    // meeting in the calendar card is 42 minutes away, as its meta says.
+    let endsAt = shortened ? new Date(Date.now() + remaining * 1000) : new Date(2026, 11, 4, 10, 36, 0);
     let session = 3;
     let running = true;
 
