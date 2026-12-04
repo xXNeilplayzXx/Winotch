@@ -60,7 +60,10 @@
     --chev: #4a515a;
     --focus-ring: #5c6572;
     --hover-tint: rgba(255, 255, 255, .05);
+    --hover-tint-soft: rgba(255, 255, 255, .026);
     --hover-line: rgba(255, 255, 255, .06);
+    --ambient-top: #15171b;
+    --ambient-side: #121417;
   }
   *, *::before, *::after { box-sizing: border-box; }
   html { height: 100%; }
@@ -73,8 +76,8 @@
     place-items: center;
     padding: clamp(24px, 7vh, 80px) clamp(16px, 4vw, 40px);
     background:
-      radial-gradient(1100px 520px at 50% -12%, #15171b 0%, rgba(21, 23, 27, 0) 72%),
-      radial-gradient(900px 520px at 92% 112%, #121417 0%, rgba(18, 20, 23, 0) 70%),
+      radial-gradient(1100px 520px at 50% -12%, var(--ambient-top) 0%, rgba(21, 23, 27, 0) 72%),
+      radial-gradient(900px 520px at 92% 112%, var(--ambient-side) 0%, rgba(18, 20, 23, 0) 70%),
       var(--page);
     color: var(--ink);
     font-family: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
@@ -418,7 +421,7 @@
     transition: background .14s ease;
   }
   .clip + .clip { box-shadow: inset 0 1px 0 var(--line-soft); }
-  .clip:hover { background: rgba(255, 255, 255, .026); }
+  .clip:hover { background: var(--hover-tint-soft); }
   .clip-body { min-width: 0; flex: 1; display: grid; gap: 3px; }
   .clip-text {
     font-family: var(--mono);
@@ -767,7 +770,7 @@
       </div>
     </section>
 
-    <section class="card card-apps" aria-labelledby="apps-title">
+    <section class="card" aria-labelledby="apps-title">
       <div class="card-head">
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" aria-hidden="true">
           <rect x="2.3" y="2.3" width="4.8" height="4.8" rx="1.4" />
@@ -779,12 +782,12 @@
         <span class="head-meta">4 pinned</span>
       </div>
       <div class="apps">
-        <button class="app" type="button" title="Open Terminal (⌘1)">
+        <button class="app" type="button" title="Terminal · Winotch shortcut ⌘1">
           <span class="tile"><span class="term" aria-hidden="true">&gt;_</span></span>
           <span class="name">Terminal</span>
           <span class="key">⌘1</span>
         </button>
-        <button class="app" type="button" title="Open VS Code (⌘2)">
+        <button class="app" type="button" title="VS Code · Winotch shortcut ⌘2">
           <span class="tile">
             <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
               <path d="M23.15 2.587 18.21.21a1.494 1.494 0 0 0-1.705.29l-9.46 8.63-4.12-3.128a.999.999 0 0 0-1.276.057L.327 7.261A1 1 0 0 0 .326 8.74L3.899 12 .326 15.26a1 1 0 0 0 .001 1.479L1.65 17.94a.999.999 0 0 0 1.276.057l4.12-3.128 9.46 8.63a1.492 1.492 0 0 0 1.704.29l4.942-2.377A1.5 1.5 0 0 0 24 20.06V3.939a1.5 1.5 0 0 0-.85-1.352zm-5.146 14.861L10.826 12l7.178-5.448v10.896z" />
@@ -793,7 +796,7 @@
           <span class="name">VS Code</span>
           <span class="key">⌘2</span>
         </button>
-        <button class="app" type="button" title="Open Figma (⌘3)">
+        <button class="app" type="button" title="Figma · Winotch shortcut ⌘3">
           <span class="tile">
             <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
               <path d="M15.852 8.981h-4.588V0h4.588c2.476 0 4.49 2.014 4.49 4.49s-2.014 4.491-4.49 4.491zM12.735 7.51h3.117c1.665 0 3.019-1.355 3.019-3.019s-1.355-3.019-3.019-3.019h-3.117V7.51zm0 1.471H8.148c-2.476 0-4.49-2.014-4.49-4.49S5.672 0 8.148 0h4.588v8.981zm-4.587-7.51c-1.665 0-3.019 1.355-3.019 3.019s1.354 3.02 3.019 3.02h3.117V1.471H8.148zm4.587 15.019H8.148c-2.476 0-4.49-2.014-4.49-4.49s2.014-4.49 4.49-4.49h4.588v8.98zM8.148 8.981c-1.665 0-3.019 1.355-3.019 3.019s1.355 3.019 3.019 3.019h3.117V8.981H8.148zM8.172 24c-2.489 0-4.515-2.014-4.515-4.49s2.014-4.49 4.49-4.49h4.588v4.441c0 2.503-2.047 4.539-4.563 4.539zm-.024-7.51a3.023 3.023 0 0 0-3.019 3.019c0 1.665 1.365 3.019 3.044 3.019 1.705 0 3.093-1.376 3.093-3.068v-2.97H8.148zm7.704 0h-.098c-2.476 0-4.49-2.014-4.49-4.49s2.014-4.49 4.49-4.49h.098c2.476 0 4.49 2.014 4.49 4.49s-2.014 4.49-4.49 4.49zm-.097-7.509c-1.665 0-3.019 1.355-3.019 3.019s1.355 3.019 3.019 3.019h.098c1.665 0 3.019-1.355 3.019-3.019s-1.355-3.019-3.019-3.019h-.098z" />
@@ -802,7 +805,7 @@
           <span class="name">Figma</span>
           <span class="key">⌘3</span>
         </button>
-        <button class="app" type="button" title="Open Slack (⌘4)">
+        <button class="app" type="button" title="Slack · Winotch shortcut ⌘4">
           <span class="tile">
             <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
               <path d="M5.042 15.165a2.53 2.53 0 0 1-2.52 2.523A2.53 2.53 0 0 1 0 15.165a2.527 2.527 0 0 1 2.522-2.52h2.52zm1.271 0a2.527 2.527 0 0 1 2.521-2.52 2.527 2.527 0 0 1 2.521 2.52v6.313A2.53 2.53 0 0 1 8.834 24a2.53 2.53 0 0 1-2.521-2.522zM8.834 5.042a2.53 2.53 0 0 1-2.521-2.52A2.53 2.53 0 0 1 8.834 0a2.53 2.53 0 0 1 2.521 2.522v2.52zm0 1.271a2.53 2.53 0 0 1 2.521 2.521 2.53 2.53 0 0 1-2.521 2.521H2.522A2.53 2.53 0 0 1 0 8.834a2.53 2.53 0 0 1 2.522-2.521zm10.122 2.521a2.53 2.53 0 0 1 2.522-2.521A2.53 2.53 0 0 1 24 8.834a2.53 2.53 0 0 1-2.522 2.521h-2.522zm-1.268 0a2.53 2.53 0 0 1-2.523 2.521 2.527 2.527 0 0 1-2.52-2.521V2.522A2.527 2.527 0 0 1 15.165 0a2.53 2.53 0 0 1 2.523 2.522zm-2.523 10.122a2.53 2.53 0 0 1 2.523 2.522A2.53 2.53 0 0 1 15.165 24a2.527 2.527 0 0 1-2.52-2.522v-2.522zm0-1.268a2.527 2.527 0 0 1-2.52-2.523 2.526 2.526 0 0 1 2.52-2.52h6.313A2.527 2.527 0 0 1 24 15.165a2.53 2.53 0 0 1-2.522 2.523z" />
@@ -822,28 +825,41 @@
     const toggle = document.getElementById('toggle');
     const skip = document.getElementById('skip');
 
-    const SESSION = 50 * 60;
+    const BLOCK = 50 * 60;
     const SESSIONS = 4;
     const headMeta = document.querySelector('.card-focus .head-meta');
     const note = document.querySelector('.timer-note');
 
+    // ?session=<seconds> shortens the block so the end state can be exercised.
+    const requested = Number(new URLSearchParams(location.search).get('session'));
+    const block = requested > 0 && requested <= BLOCK ? Math.round(requested) : BLOCK;
+    const shortened = block !== BLOCK;
+
     const toClock = (date) => date.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
 
-    let remaining = 18 * 60 + 42;
-    let endsAt = new Date(2026, 11, 4, 16, 1, 0);
+    let remaining = shortened ? block : 18 * 60 + 42;
+    let endsAt = shortened ? new Date(Date.now() + remaining * 1000) : new Date(2026, 11, 4, 16, 1, 0);
     let session = 3;
     let running = true;
 
-    const paint = () => {
+    const paintGlyphs = () => {
       const minutes = String(Math.floor(remaining / 60)).padStart(2, '0');
       const seconds = String(remaining % 60).padStart(2, '0');
       countdown.textContent = minutes + ':' + seconds;
-      ring.style.strokeDashoffset = String((remaining / SESSION) * 100);
+      ring.style.strokeDashoffset = String((remaining / block) * 100);
+    };
+
+    const paintState = () => {
       headMeta.textContent = session + ' / ' + SESSIONS;
       note.textContent = remaining === 0 ? 'Session complete' : 'Ends at ' + toClock(endsAt);
       toggle.classList.toggle('is-paused', !running);
       toggle.setAttribute('aria-label', running ? 'Pause session' : 'Resume session');
       toggle.setAttribute('aria-pressed', String(!running));
+    };
+
+    const paint = () => {
+      paintGlyphs();
+      paintState();
     };
 
     ring.style.strokeDasharray = '100';
@@ -852,14 +868,17 @@
     setInterval(() => {
       if (!running || remaining === 0) return;
       remaining -= 1;
-      if (remaining === 0) running = false;
-      paint();
+      paintGlyphs();
+      if (remaining === 0) {
+        running = false;
+        paintState();
+      }
     }, 1000);
 
     toggle.addEventListener('click', () => {
       if (remaining === 0) {
-        endsAt = new Date(Date.now() + SESSION * 1000);
-        remaining = SESSION;
+        endsAt = new Date(Date.now() + block * 1000);
+        remaining = block;
         running = true;
       } else {
         running = !running;
@@ -867,16 +886,18 @@
       paint();
     });
 
+    // Skip starts the next block of the day; the counter and end time follow it.
     skip.addEventListener('click', () => {
       const now = endsAt.getTime() - remaining * 1000;
       session = (session % SESSIONS) + 1;
-      remaining = SESSION;
-      endsAt = new Date(now + SESSION * 1000);
+      remaining = block;
+      endsAt = new Date(now + block * 1000);
       running = true;
       paint();
     });
 
     document.querySelectorAll('.copy').forEach((button) => {
+      button.dataset.label = button.getAttribute('aria-label');
       button.addEventListener('click', async () => {
         const text = button.dataset.copy || '';
         try {
@@ -892,8 +913,12 @@
           field.remove();
         }
         button.classList.add('is-copied');
+        button.setAttribute('aria-label', 'Copied to clipboard');
         clearTimeout(button.copiedTimer);
-        button.copiedTimer = setTimeout(() => button.classList.remove('is-copied'), 1400);
+        button.copiedTimer = setTimeout(() => {
+          button.classList.remove('is-copied');
+          button.setAttribute('aria-label', button.dataset.label);
+        }, 1400);
       });
     });
 
