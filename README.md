@@ -143,13 +143,19 @@ Architecture inspiration: [DynamicWin](https://github.com/FlorianButz/DynamicWin
 
 Winotch itself is source-available under the [PolyForm Strict License 1.0.0](LICENSE). You're free to read it, build it, and use it for any noncommercial purpose — personal use, study, hobby projects, or at a charity, school, public research body, or government institution. You may not use it commercially, redistribute it, or publish modified or derived versions. It isn't OSI open source, so it isn't meant for package managers or the Microsoft Store.
 
-## Release notes (v5.4.0)
+## Release notes (v5.4.1)
+
+- **The running focus card's captions stop truncating.** A break block's end time read *BREAK ENDS 10:51 AM*, 109px against the 96px the ring's grid leaves for the line — the one caption that ellipsized. Both phases now read *ENDS AT*; the ring already says *BREAK* when it is one. On a two-column card laid out at the Large widget scale, stop and auto-break step their labels down from 11px to 9px so the pair stays inside the column instead of pressing through the ring's gutter and the card's right inset.
+- **The running card's chips are their own code.** Presets and running chips are two methods now, and the ring draws with a paint of its own, so the shared outline no longer clears a dash it never used and the tick meters no longer leave one behind.
+- **Housekeeping:** version is now 5.4.1. The panel's tests cover the ring's column at the Large scale as well as at the two card widths.
+
+## Previous release notes (v5.4.0)
 
 - **The focus card runs on a ring.** The 4px bar is gone: a session pours its elapsed time around a quiet 6px track at the card's left — empty when a block starts, closed when it ends — with the countdown set inside it over its phase, and the block's end time printed on the card's grid beneath (*Ends at 10:36 AM*). Pause / resume and skip are the two quiet discs beside the ring; stop, auto-break and quiet stay as chips in that same column, so a mid-session control is never behind a hover.
 - **System stats are tick gauges.** Each proportion is a row of 3px ticks 4px apart, filled from the left over a quiet track, instead of one hairline poured along the bottom of the row: a gauge reads as a count, not as a length to compare. It is two dashed strokes per row rather than one shape per tick, and it shares the cached stroke paint.
-- **The desk-widget study is in the tree, and the preview follows it.** `tools/preview/dashboard.html` is the minimalist desk widget the ring and the gauges come from, and the Classic preview (`tools/preview/classic.html`) now draws the new focus and system cards as well, so the documented surface and the app agree. The study stays a design reference, not a window in the app.
+- **The desk-widget study is in the tree, and the preview follows it.** `tools/preview/dashboard.html` is the minimalist desk widget the ring and the gauges come from, and the Classic preview (`tools/preview/classic.html`) now draws the new focus and system cards as well, so the documented surface and the app agree. The study stays a design reference, not a window in the app: two of its readouts are in the cards — the ring and the tick gauges — and the rest of the board stays a reference.
 - **Brightness follows every display.** Each monitor has its own brightness probe and mirror, so in All mode a change on any screen shows on that screen's pill — and the internal panel's change on every pill — and a display that comes back re-seeds instead of reporting a change it never made. The Settings row answers for the desk; the volume glyph, the now-playing card's mute and accessible dialog buttons landed alongside; and `WindowsSmokeTests` with [`tests/windows-smoke.md`](tests/windows-smoke.md) covers the Windows plumbing (the tests only write to the audio endpoint when `WINOTCH_SMOKE_AUDIO=1` is set).
-- **Housekeeping:** version is now 5.4.0. No settings migrate — the change is surface, layout and copy.
+- **Housekeeping:** version is now 5.4.0. No settings migrate — the release is the two readouts, the brightness plumbing and copy.
 
 ## Previous release notes (v5.3.0)
 

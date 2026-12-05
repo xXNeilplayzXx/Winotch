@@ -3598,7 +3598,7 @@ public sealed class IslandShell
         // one line too many.
         TextKit.Draw(canvas, "CHOOSE A SESSION", left + 16, top + bodyTop, 9f,
             ShellUi.Fade(accent, 0.9f), TextKit.Monospace, tracking: 0.5f);
-        DrawFocusActions(canvas, left, top, width, accent);
+        DrawFocusPresets(canvas, left, top, width);
     }
 
     /// <summary>The running focus card, ported from the desk widget: the elapsed
@@ -3633,7 +3633,10 @@ public sealed class IslandShell
         // absolute number, and the answer to "how much longer?" without
         // arithmetic. A pause freezes the remaining time, so it moves with it.
         var end = DateTimeOffset.Now + Focus.RemainingAt(DateTimeOffset.UtcNow);
-        var ends = (isBreak ? "BREAK ENDS " : "ENDS AT ") + end.ToString(
+        // One caption for both phases: the ring already says BREAK, and
+        // "BREAK ENDS 10:51 AM" measured 109px against the 96px this line
+        // gets, so it was the only caption that ellipsized.
+        var ends = "ENDS AT " + end.ToString(
             CurrentSettings.General.Use24HourClock ? "H:mm" : "h:mm tt").ToUpperInvariant();
         // Left-aligned on the card's 16px grid rather than centred under the
         // ring: the caption is wider than the ring, and centring it set the
@@ -3654,8 +3657,8 @@ public sealed class IslandShell
             paused ? "\uE768" : "\uE769", paused ? ResumeFocus : PauseFocus);
         DrawFocusDisc(canvas, columnLeft + discRadius * 3 + 8, discCy, "\uE893", SkipFocus);
 
-        DrawFocusActions(canvas, columnLeft, top,
-            (float)FocusWidgetLayout.RingColumnWidth(width), accent);
+        DrawFocusRunChips(canvas, columnLeft, top,
+            (float)FocusWidgetLayout.RingColumnWidth(width));
     }
 
     /// <summary>One round transport control on the focus card: a quiet disc that
@@ -3893,57 +3896,74 @@ public sealed class IslandShell
             : s with { Widgets = s.Widgets with { Enabled = s.Widgets.Enabled.Append(id).ToList() } });
     }
 
-    private void DrawFocusActions(SKCanvas canvas, float left, float top, float width, Col accent)
+    /// <summary>The idle focus card's presets: four blocks in two rows, so
+    /// every preset is one click away and the selected one carries the accent.</summary>
+    private void DrawFocusPresets(SKCanvas canvas, float left, float top, float width)
     {
-        if (!Focus.IsActive)
+        // Presets are laid out as two balanced rows, leaving comfortable
+        // breathing room inside the card at every scale.
+        var rowY = top + (float)FocusWidgetLayout.ChipRowOneY;
+        var presetLabels = new[] { "15 / 5", "25 / 5", "50 / 10", "90 / 20" };
+        var presetWidths = presetLabels.Select(label => TextKit.Measure(label, 11f, TextKit.Semibold) + 24).ToArray();
+        var firstCenters = FocusWidgetLayout.CenteredChipCenters(width,
+            presetWidths.Take(2).Select(value => (double)value).ToArray(), gap: 8);
+        var secondCenters = FocusWidgetLayout.CenteredChipCenters(width,
+            new[]
+            {
+                (double)(TextKit.Measure("custom…", 11f, TextKit.Semibold) + 24),
+                (double)(TextKit.Measure("auto-break", 11f, TextKit.Semibold) + 24),
+            }, gap: 8);
+        for (var i = 0; i < 2; i++)
         {
-            // Presets are laid out as two balanced rows, leaving comfortable
-            // breathing room inside the card at every scale.
-            var rowY = top + (float)FocusWidgetLayout.ChipRowOneY;
-            var presetLabels = new[] { "15 / 5", "25 / 5", "50 / 10", "90 / 20" };
-            var presetWidths = presetLabels.Select(label => TextKit.Measure(label, 11f, TextKit.Semibold) + 24).ToArray();
-            var firstCenters = FocusWidgetLayout.CenteredChipCenters(width,
-                presetWidths.Take(2).Select(value => (double)value).ToArray(), gap: 8);
-            var secondCenters = FocusWidgetLayout.CenteredChipCenters(width,
-                new[]
-                {
-                    (double)(TextKit.Measure("custom…", 11f, TextKit.Semibold) + 24),
-                    (double)(TextKit.Measure("auto-break", 11f, TextKit.Semibold) + 24),
-                }, gap: 8);
-            for (var i = 0; i < 2; i++)
-            {
-                var minutes = i == 0 ? 15 : 25;
-                var rest = 5;
-                RegisterButton(ChipCentered(canvas, presetLabels[i], left + (float)firstCenters[i], rowY,
-                    PresetMatches(minutes, rest)), () => StartFocus(minutes, rest));
-            }
-            for (var i = 0; i < 2; i++)
-            {
-                var minutes = i == 0 ? 50 : 90;
-                var rest = i == 0 ? 10 : 20;
-                RegisterButton(ChipCentered(canvas, presetLabels[i + 2], left + (float)secondCenters[i], top + (float)FocusWidgetLayout.ChipRowTwoY,
-                    PresetMatches(minutes, rest)), () => StartFocus(minutes, rest));
-            }
-            RegisterButton(ChipCentered(canvas, "custom…", left + (float)secondCenters[0], top + (float)FocusWidgetLayout.ChipRowThreeY, false),
-                () => FocusCustomRequested?.Invoke());
-            RegisterButton(ChipCentered(canvas, "auto-break", left + (float)secondCenters[1], top + (float)FocusWidgetLayout.ChipRowThreeY, LoopEnabled),
-                ToggleLoop);
-            return;
+            var minutes = i == 0 ? 15 : 25;
+            var rest = 5;
+            RegisterButton(ChipCentered(canvas, presetLabels[i], left + (float)firstCenters[i], rowY,
+                PresetMatches(minutes, rest)), () => StartFocus(minutes, rest));
         }
+        for (var i = 0; i < 2; i++)
+        {
+            var minutes = i == 0 ? 50 : 90;
+            var rest = i == 0 ? 10 : 20;
+            RegisterButton(ChipCentered(canvas, presetLabels[i + 2], left + (float)secondCenters[i], top + (float)FocusWidgetLayout.ChipRowTwoY,
+                PresetMatches(minutes, rest)), () => StartFocus(minutes, rest));
+        }
+        RegisterButton(ChipCentered(canvas, "custom…", left + (float)secondCenters[0], top + (float)FocusWidgetLayout.ChipRowThreeY, false),
+            () => FocusCustomRequested?.Invoke());
+        RegisterButton(ChipCentered(canvas, "auto-break", left + (float)secondCenters[1], top + (float)FocusWidgetLayout.ChipRowThreeY, LoopEnabled),
+            ToggleLoop);
+    }
 
-        // Running: stop and auto-break are the two chips; pause / resume and
-        // skip are the transport discs beside the ring.
+    /// <summary>The running focus card's chips: stop and auto-break in the
+    /// ring's column, quiet under them. Pause / resume and skip are the discs
+    /// beside the ring, so a session's controls never hide behind a hover.</summary>
+    private void DrawFocusRunChips(SKCanvas canvas, float left, float top, float width)
+    {
         var chipLabels = new[] { "stop", "auto-break" };
-        var chipWidths = chipLabels.Select(label => TextKit.Measure(label, 11f, TextKit.Semibold) + 24).ToArray();
+        // A chip's label does not follow the widget scale, so at the Large
+        // scale a two-column card leaves 120px for a pair that measures 132 at
+        // 11px. The chips step down to the size the column can hold rather
+        // than press through the ring's gutter and the card's right inset.
+        var chipSize = 11f;
+        while (chipSize > 9f && !FocusChipsFit(width, chipSize, chipLabels)) chipSize--;
+        var chipWidths = chipLabels.Select(label => TextKit.Measure(label, chipSize, TextKit.Semibold) + 24).ToArray();
         var centers = FocusWidgetLayout.CenteredChipCenters(width,
             chipWidths.Select(value => (double)value).ToArray(), gap: 6);
         var cy = top + (float)FocusWidgetLayout.ActionRowY;
-        RegisterButton(ChipCentered(canvas, chipLabels[0], left + (float)centers[0], cy, false), StopFocus);
-        RegisterButton(ChipCentered(canvas, chipLabels[1], left + (float)centers[1], cy, LoopEnabled), ToggleLoop);
-        var quietWidth = TextKit.Measure("quiet", 11f, TextKit.Semibold) + 24;
+        RegisterButton(ChipCentered(canvas, chipLabels[0], left + (float)centers[0], cy, false, chipSize), StopFocus);
+        RegisterButton(ChipCentered(canvas, chipLabels[1], left + (float)centers[1], cy, LoopEnabled, chipSize), ToggleLoop);
+        var quietWidth = TextKit.Measure("quiet", chipSize, TextKit.Semibold) + 24;
         var quietCenter = FocusWidgetLayout.CenteredChipCenters(width, [quietWidth])[0];
         RegisterButton(ChipCentered(canvas, "quiet", left + (float)quietCenter,
-            top + (float)FocusWidgetLayout.QuietRowY, FocusQuietEnabled), ToggleFocusQuiet);
+            top + (float)FocusWidgetLayout.QuietRowY, FocusQuietEnabled, chipSize), ToggleFocusQuiet);
+    }
+
+    /// <summary>Whether the running card's chips fit its column at a text
+    /// size: each chip is its label plus 24px of padding, 6px apart.</summary>
+    private static bool FocusChipsFit(float columnWidth, float size, string[] labels)
+    {
+        var total = 6f * (labels.Length - 1);
+        foreach (var label in labels) total += TextKit.Measure(label, size, TextKit.Semibold) + 24;
+        return total <= columnWidth;
     }
 
     /// <summary>Whether the persisted preset matches the given minutes — the
@@ -4222,11 +4242,12 @@ public sealed class IslandShell
         }
     }
 
-    private SKRect ChipCentered(SKCanvas canvas, string text, float centerX, float cy, bool selected)
+    private SKRect ChipCentered(SKCanvas canvas, string text, float centerX, float cy, bool selected,
+        float size = 11f)
     {
-        var w = TextKit.Measure(text, 11f, TextKit.Semibold) + 24;
+        var w = TextKit.Measure(text, size, TextKit.Semibold) + 24;
         var left = centerX - w / 2;
-        DrawChip(canvas, text, left, cy, w, selected);
+        DrawChip(canvas, text, left, cy, w, selected, size);
         return new SKRect(left, cy - 14, left + w, cy + 14);
     }
 
@@ -4238,7 +4259,8 @@ public sealed class IslandShell
         return new SKRect(left, cy - 14, right, cy + 14);
     }
 
-    private void DrawChip(SKCanvas canvas, string text, float left, float cy, float w, bool selected)
+    private void DrawChip(SKCanvas canvas, string text, float left, float cy, float w, bool selected,
+        float size = 11f)
     {
         var bounds = new SKRect(left, cy - 14, left + w, cy + 14);
         var hovering = bounds.Contains(new SKPoint((float)_cursorX, (float)_cursorY));
@@ -4279,7 +4301,7 @@ public sealed class IslandShell
                 ShellUi.Fade(ShellUi.Text, 0.24f));
         }
         if (pressed) FillRound(canvas, left, cy - 14, w, 28, 14, PressVeil);
-        TextKit.DrawCentered(canvas, text, left + w / 2, cy, 11f, fg, TextKit.Semibold);
+        TextKit.DrawCentered(canvas, text, left + w / 2, cy, size, fg, TextKit.Semibold);
         canvas.Restore();
     }
 

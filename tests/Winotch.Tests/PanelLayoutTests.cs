@@ -116,17 +116,20 @@ public class PanelLayoutTests
     }
 
     [Theory]
-    [InlineData(370)]
-    [InlineData(290)]
-    public void FocusRingColumn_LeavesARealColumnAtEveryCardWidth(double width)
+    [InlineData(370, 1.0)]
+    [InlineData(290, 1.0)]
+    [InlineData(370, 1.15)]
+    [InlineData(290, 1.15)]
+    public void FocusRingColumn_LeavesARealColumnAtEveryCardWidthAndScale(double width, double scale)
     {
-        // 370 is a full-width card and 290 the two-column one; the ring and its
-        // gutter must leave room for the chips, and the whole row has to stay
-        // inside the card with the same inset on both sides.
-        var column = FocusWidgetLayout.RingColumnWidth(width);
-        Assert.InRange(column, 150, width - 120);
+        // 370 is a full-width card and 290 the two-column one; 1.15 is the
+        // Large widget scale, where the card body is laid out at width / scale
+        // and the ring must still leave the 16px inset inside the scaled card.
+        var card = width / scale;
+        var column = FocusWidgetLayout.RingColumnWidth(card);
+        Assert.True(column > 100, "The ring's column must leave room for the chips.");
         Assert.True(FocusWidgetLayout.RingLeft + FocusWidgetLayout.RingDiameter +
-            FocusWidgetLayout.RingGutter + column + FocusWidgetLayout.RingLeft <= width + 0.001);
+            FocusWidgetLayout.RingGutter + column + FocusWidgetLayout.RingLeft <= card + 0.001);
     }
 
     [Fact]

@@ -43,10 +43,15 @@ public static class ShellUi
     // The panel paints dozens of solid chips, hairlines and circles per
     // frame. These helpers draw and return immediately, so one paint per
     // render thread can serve all of them instead of wrapping and disposing
-    // a native object for every shape. Fill() keeps its owned-paint contract
-    // for callers that hold or dispose the result.
+    // a native object for every shape. Each style — fill, outline, the ring's
+    // round stroke and the meters' dash — has its own paint, so no caller
+    // has to clear what another one set; they live as long as the shell.
+    // Fill() keeps its owned-paint contract for callers that hold or dispose
+    // the result.
     [ThreadStatic] private static SKPaint? _solidPaint;
     [ThreadStatic] private static SKPaint? _strokePaint;
+    [ThreadStatic] private static SKPaint? _ringPaint;
+    [ThreadStatic] private static SKPaint? _dashPaint;
 
     private static SKPaint SolidPaint(Col color)
     {
@@ -71,10 +76,6 @@ public static class ShellUi
         paint.Style = SKPaintStyle.Stroke;
         paint.StrokeWidth = strokeWidth;
         paint.Shader = null;
-        // The same cached stroke paint draws the tick meters, which carry a dash
-        // path effect. An outline must never inherit it.
-        paint.PathEffect = null;
-        paint.StrokeCap = SKStrokeCap.Butt;
         canvas.DrawRoundRect(x, y, w, h, radius, radius, paint);
     }
 
@@ -89,11 +90,10 @@ public static class ShellUi
     public static void DrawRing(SKCanvas canvas, float cx, float cy, float radius,
         float strokeWidth, double progress, Col track, Col fill)
     {
-        var paint = _strokePaint ??= new SKPaint { IsAntialias = true };
+        var paint = _ringPaint ??= new SKPaint { IsAntialias = true };
         paint.Style = SKPaintStyle.Stroke;
         paint.StrokeWidth = strokeWidth;
         paint.Shader = null;
-        paint.PathEffect = null;
         paint.StrokeCap = SKStrokeCap.Round;
         var oval = new SKRect(cx - radius, cy - radius, cx + radius, cy + radius);
         paint.Color = track.ToSk();
@@ -122,7 +122,7 @@ public static class ShellUi
         float height, double level, Col fill, Col track)
     {
         if (right - left < 8 || height <= 0) return;
-        var paint = _strokePaint ??= new SKPaint { IsAntialias = true };
+        var paint = _dashPaint ??= new SKPaint { IsAntialias = true };
         paint.Style = SKPaintStyle.Stroke;
         paint.StrokeWidth = height;
         paint.Shader = null;
