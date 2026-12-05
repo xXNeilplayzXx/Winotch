@@ -831,7 +831,44 @@ public static class FocusWidgetLayout
     public const double ChipRowOneY = 56;
     public const double ChipRowTwoY = 91;
     public const double ChipRowThreeY = 126;
-    public const double ActiveChipRowY = 94;
+
+    /// <summary>Top of the running card's ring, below the header band. The desk
+    /// widget's focus card puts its figure there; this card is shorter, so the
+    /// ring sits on the left and the controls keep the column beside it.</summary>
+    public const double RingTop = 34;
+
+    /// <summary>Diameter of the ring's track.</summary>
+    public const double RingDiameter = 84;
+
+    /// <summary>Ring stroke — the 6px the desk widget draws its track with.</summary>
+    public const double RingStroke = 6;
+
+    /// <summary>Left inset of the ring inside the card.</summary>
+    public const double RingLeft = 16;
+
+    /// <summary>Gutter between the ring and the column of controls.</summary>
+    public const double RingGutter = 16;
+
+    /// <summary>Top of the block's end time, under the ring.</summary>
+    public const double EndsAtY = 128;
+
+    /// <summary>Diameter of the pause / skip discs beside the ring.</summary>
+    public const double DiscDiameter = 30;
+
+    /// <summary>Centre of the transport discs' row inside the card.</summary>
+    public const double DiscRowY = 54;
+
+    /// <summary>Centre of the stop / auto-break chips.</summary>
+    public const double ActionRowY = 90;
+
+    /// <summary>Centre of the quiet chip.</summary>
+    public const double QuietRowY = 124;
+
+    /// <summary>Width of the column beside the ring: the ends-at line and every
+    /// chip lay out inside it, so they share one edge at both card widths the
+    /// panel draws (a full-width card and a two-column one).</summary>
+    public static double RingColumnWidth(double cardWidth) =>
+        Math.Max(0, cardWidth - RingLeft * 2 - RingDiameter - RingGutter);
 
     /// <summary>Centers a row of pill-shaped focus controls without exceeding
     /// the card width. The caller supplies each control's measured width.</summary>

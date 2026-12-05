@@ -164,6 +164,21 @@ function levelBar(x, y, w, h, fill01, trackColor, trackAlpha, fillColor, fillAlp
   fillRR(x, y, Math.min(w, filled), h, r, rgba(fillColor, fillAlpha));
 }
 
+/* A proportion as a gauge, not an underline: 3px ticks 4px apart filled from
+   the left (IslandShell: ShellUi.DrawTickMeter). The app draws it with two
+   dashed strokes; the canvas draws the ticks, and the two agree on the span. */
+function tickMeter(x, y, w, h, fill01, trackColor, trackAlpha, fillColor, fillAlpha) {
+  const step = 7, tick = 3;
+  const count = Math.floor((w + (step - tick)) / step);
+  for (let i = 0; i < count; i++) {
+    fillRR(x + i * step, y, tick, h, .5, rgba(trackColor, trackAlpha));
+  }
+  const filled = Math.round(Math.max(0, Math.min(1, fill01)) * count);
+  for (let i = 0; i < filled; i++) {
+    fillRR(x + i * step, y, tick, h, .5, rgba(fillColor, fillAlpha));
+  }
+}
+
 let grainPattern = null;
 function makeGrain() {
   const g = document.createElement('canvas');
@@ -411,13 +426,13 @@ function drawClockCard(x, y, w, h, t, glass) {
 function drawSystemCard(x, y, w, h, t, glass) {
   cardBase(x, y, w, h, t, glass);
   cardHeader(x, y, w, t, 'SYSTEM STATS', '');
-  // One row per metric: tracked label, value, hairline poured to the level.
+  // One row per metric: tracked label, value, and a gauge of ticks filled
+  // from the left (IslandShell: ShellUi.DrawTickMeter).
   [['CPU', '18%', .18], ['MEM', '42%', .42]].forEach(([key, value, level], i) => {
     const ry = y + 32 + i * 24;
     label(key, x + 16, ry + 10.5, 9, t.muted, { mono: true, letter: .5 });
     label(value, x + w - 16, ry + 11.8, 10.5, t.text, { mono: true, align: 'right' });
-    // Fill only, no trough: a groove under a label reads as an input underline.
-    levelBar(x + 16, ry + 18, w - 32, 2, level, t.text, 0, t.accent, .6);
+    tickMeter(x + 16, ry + 16, w - 32, 4, level, t.text, .12, t.accent, .7);
   });
 }
 
@@ -608,22 +623,46 @@ function drawFocusIdleCard(x, y, w, h, t, glass) {
 }
 
 function drawFocusCard(x, y, w, h, t, glass) {
-  // Active session: the countdown starts below the header band, the phase sits
-  // opposite it on the same baseline, and the track only exists while running.
+  // A running session, ported from the desk widget: the ring at the card's
+  // left (84px, 6px track) with the countdown and phase inside it, the end
+  // time under it, pause / skip as 30px discs beside it, and the stop /
+  // auto-break / quiet chips in the column (IslandShell: DrawFocusRing).
   cardBase(x, y, w, h, t, glass);
   cardHeader(x, y, w, t, 'FOCUS TIMER', 'SESSION 3');
-  label('24:59', x + 16, y + 45, 20, t.text, { mono: true });
-  label('FOCUS', x + w - 16, y + 45, 9, t.accent, { mono: true, align: 'right', letter: .5 });
-  levelBar(x + 16, y + 58, w - 32, 4, .55, t.hairline, 1, t.accent, .9);
-  const chips = ['pause', 'skip', 'stop', 'auto-break'];
-  const widths = chips.map(c => measure(c, 11, '600') + 24);
-  const total = widths.reduce((a, b) => a + b, 0) + 6 * (chips.length - 1);
-  let cx = x + (w - total) / 2;
-  chips.forEach((c, i) => {
-    cardChip(c, cx + widths[i] / 2, y + 94, t, i === 3);
-    cx += widths[i] + 6;
+  const r = 42, cx = x + 16 + r, cy = y + 34 + r;
+  ctx.beginPath(); ctx.arc(cx, cy, r - 3, 0, Math.PI * 2);
+  ctx.strokeStyle = t.hairline; ctx.lineWidth = 6; ctx.lineCap = 'butt'; ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(cx, cy, r - 3, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * .55);
+  ctx.strokeStyle = rgba(t.accent, .9); ctx.lineCap = 'round'; ctx.stroke();
+  centerLabel('24:59', cx, cy - 6, 15, t.text, { weight: '600', letter: -.2 });
+  centerLabel('FOCUS', cx, cy + 9, 7.5, t.accent, { mono: true, letter: .4, alpha: .9 });
+  label('ENDS AT 10:36 AM', x + 16, y + 136, 9, t.muted,
+    { mono: true, letter: .35, alpha: .95, maxW: 96 });
+  const columnLeft = x + 16 + 84 + 16, columnWidth = w - 132;
+  [['pause', columnLeft + 15], ['skip', columnLeft + 53]].forEach(([kind, dcx]) => {
+    const dcy = y + 54;
+    ctx.beginPath(); ctx.arc(dcx, dcy, 15, 0, Math.PI * 2);
+    ctx.fillStyle = rgba(t.text, .05); ctx.fill();
+    ctx.fillStyle = rgba(t.text, .82);
+    if (kind === 'pause') {
+      fillRR(dcx - 3.6, dcy - 5.5, 2.6, 11, 1.3, rgba(t.text, .82));
+      fillRR(dcx + 1, dcy - 5.5, 2.6, 11, 1.3, rgba(t.text, .82));
+    } else {
+      ctx.beginPath(); ctx.moveTo(dcx - 4, dcy - 5.5); ctx.lineTo(dcx + 3.4, dcy);
+      ctx.lineTo(dcx - 4, dcy + 5.5); ctx.closePath(); ctx.fill();
+      fillRR(dcx + 4.4, dcy - 5.5, 1.6, 11, .8, rgba(t.text, .82));
+    }
   });
-  cardChip('quiet', x + w / 2, y + 126, t, false);
+  const chips = ['stop', 'auto-break'];
+  const widths = chips.map(c => measure(c, 11, '600') + 24);
+  const total = widths[0] + widths[1] + 6;
+  let ccx = columnLeft + (columnWidth - total) / 2;
+  chips.forEach((c, i) => {
+    cardChip(c, ccx + widths[i] / 2, y + 90, t, false);
+    ccx += widths[i] + 6;
+  });
+  cardChip('quiet', columnLeft + columnWidth / 2, y + 124, t, false);
 }
 
 function drawClipboardCard(x, y, w, h, t, glass) {

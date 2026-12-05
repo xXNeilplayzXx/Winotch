@@ -71,12 +71,70 @@ public static class ShellUi
         paint.Style = SKPaintStyle.Stroke;
         paint.StrokeWidth = strokeWidth;
         paint.Shader = null;
+        // The same cached stroke paint draws the tick meters, which carry a dash
+        // path effect. An outline must never inherit it.
+        paint.PathEffect = null;
+        paint.StrokeCap = SKStrokeCap.Butt;
         canvas.DrawRoundRect(x, y, w, h, radius, radius, paint);
     }
 
     public static void FillCircle(SKCanvas canvas, float cx, float cy, float r, Col color)
     {
         canvas.DrawCircle(cx, cy, r, SolidPaint(color));
+    }
+
+    /// <summary>The focus card's ring: a full quiet track and the elapsed arc
+    /// poured over it. Round caps make the arc's two ends read as a head rather
+    /// than a cut; at 0 nothing is poured, at 1 the ring is closed.</summary>
+    public static void DrawRing(SKCanvas canvas, float cx, float cy, float radius,
+        float strokeWidth, double progress, Col track, Col fill)
+    {
+        var paint = _strokePaint ??= new SKPaint { IsAntialias = true };
+        paint.Style = SKPaintStyle.Stroke;
+        paint.StrokeWidth = strokeWidth;
+        paint.Shader = null;
+        paint.PathEffect = null;
+        paint.StrokeCap = SKStrokeCap.Round;
+        var oval = new SKRect(cx - radius, cy - radius, cx + radius, cy + radius);
+        paint.Color = track.ToSk();
+        canvas.DrawOval(oval, paint);
+        var poured = Math.Clamp(progress, 0, 1);
+        if (poured <= 0.001) return;
+        paint.Color = fill.ToSk();
+        if (poured >= 0.999)
+        {
+            canvas.DrawOval(oval, paint);
+            return;
+        }
+        canvas.DrawArc(oval, -90f, (float)(poured * 360), useCenter: false, paint);
+    }
+
+    /// <summary>The tick meter's dash: 3px on, 4px off. One path effect for the
+    /// process — every meter draws the same pattern, and creating a native effect
+    /// per meter per frame is exactly the churn the cached paints avoid.</summary>
+    private static readonly SKPathEffect TickDash =
+        SKPathEffect.CreateDash(new[] { 3f, 4f }, 0);
+
+    /// <summary>A proportion as a gauge rather than an underline: 3px ticks 4px
+    /// apart, filled from the left over a quiet track. Two dashed strokes draw
+    /// it, so a 50-tick row costs two draws instead of fifty shapes.</summary>
+    public static void DrawTickMeter(SKCanvas canvas, float left, float right, float top,
+        float height, double level, Col fill, Col track)
+    {
+        if (right - left < 8 || height <= 0) return;
+        var paint = _strokePaint ??= new SKPaint { IsAntialias = true };
+        paint.Style = SKPaintStyle.Stroke;
+        paint.StrokeWidth = height;
+        paint.Shader = null;
+        paint.StrokeCap = SKStrokeCap.Butt;
+        paint.PathEffect = TickDash;
+        paint.Color = track.ToSk();
+        var y = top + height / 2;
+        canvas.DrawLine(left, y, right, y, paint);
+        var poured = (float)(Math.Clamp(level, 0, 1) * (right - left));
+        if (poured < 3) return;
+        paint.Color = fill.ToSk();
+        canvas.DrawLine(left, y, left + poured, y, paint);
     }
 
     public static void DrawGlyph(SKCanvas canvas, string glyph, float centerX, float centerY,

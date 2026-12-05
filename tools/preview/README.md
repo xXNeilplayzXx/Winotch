@@ -27,9 +27,8 @@ without reloading.
 `cards` and `cardsLight` are the specimen sheet: two panels holding the seven
 cards the four-card panel cannot fit (notes, launcher, focus, clipboard,
 calendar, quick actions, inbox), at the real 398px panel width and each card's
-real height. They exist so every rewritten body has a rendered reference — the
-focus card's active layout (countdown, progress, chips) is otherwise invisible
-on the machine this preview was made on.
+real height. They exist so every rewritten body has a rendered reference — the focus card's running layout (ring, end time, transport discs, chips) is
+otherwise invisible on the machine this preview was made on.
 
 `manage` shows the two states a still panel cannot: the focus card at rest
 (kicker and preset grid, the selected preset in accent) and a card with its
@@ -65,6 +64,8 @@ PY
 | Light gradient `#F7F3EA → #EDE7DB`, muted `#6C6458` | `ThemeService.cs` |
 | Panel 398 wide, r32, content-driven height (532 in the app; the mock draws the cards to 524 for the four shown); cards 370, r13, 88/86/112/124; 12px gaps | `IslandShell.ExpandedWidth`, `ExpandedHeight`, `PanelCards`, `WidgetCardHeight` |
 | Card stack scrolls under the header when taller than the panel; hairline thumb at the right inset | `IslandShell.PanelScrollRange`, `PanelContentExtent`, `DrawPanel` |
+| Focus ring 84px at the card's left, 6px track; end time under it; pause / skip discs 30px at the column top; stop / auto-break / quiet chips at 90 / 124 | `FocusWidgetLayout.RingTop`, `RingDiameter`, `RingStroke`, `EndsAtY`, `DiscDiameter`, `DiscRowY`, `ActionRowY`, `QuietRowY`, `RingColumnWidth` |
+| System meters: 3px ticks 4px apart, 4px tall, filled from the left (two dashed strokes in the app) | `ShellUi.DrawTickMeter`, `IslandShell.DrawSystemWidget` |
 | Pill 44 high, 150 min, y=10 (Island) / −13 (Notch) | `MiniHeight`, `MiniWidthMin`, `IslandTopMini`, `NotchTopMini` |
 | Panel y=12 (Island) / −6 (Notch); header +66 cards | `IslandTopPanel`, `NotchTopPanel`, `PanelCards` |
 | Toast 300×70, r18 | `Toast.cs` |
@@ -87,7 +88,7 @@ visible. Card headers are drawn in their resting state: a tracked kicker and the
 card's status. In the app the management controls fade into that same right-hand
 slot on hover.
 
-The island preview is the v5.3.0 surface, and the settings sheet documents the
+The island preview is the v5.4.0 surface, and the settings sheet documents the
 shipped field-manual redesign: the numbered index, the 28px section masthead,
 the segmented trays, and the custom vertical slider in the scroll gutter. It
 also carries the fixes made while it was built: the notched rail mark, the capped

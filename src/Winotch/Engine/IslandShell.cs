@@ -3077,15 +3077,13 @@ public sealed class IslandShell
             }
             if (level is { } fill)
             {
-                // Fill only, no trough: a full-width groove under a label reads as
-                // an input's underline. A line that stops where the value stops
-                // reads as a level, which is what it is.
-                var poured = (float)((contentRight - contentLeft) * Math.Clamp(fill, 0, 1));
-                if (poured > 1)
-                {
-                    FillRound(canvas, contentLeft, rowY + 18, poured, 2, 1,
-                        ShellUi.Fade(levelColor ?? ShellUi.Accent, 0.6f));
-                }
+                // A gauge, not an underline: 3px ticks 4px apart, poured from
+                // the left. The desk widget reads a proportion as a count of
+                // ticks, which answers "busy or idle?" without comparing two
+                // line lengths — and two dashed strokes draw it, not fifty.
+                ShellUi.DrawTickMeter(canvas, contentLeft, contentRight, rowY + 16, 4,
+                    fill, ShellUi.Fade(levelColor ?? ShellUi.Accent, 0.7f),
+                    ShellUi.Fade(ShellUi.Text, 0.12f));
             }
             rowY += 24;
         }
@@ -3582,11 +3580,6 @@ public sealed class IslandShell
     {
         var isBreak = Focus.Phase == FocusTimerPhase.Break;
         var accent = isBreak ? ShellUi.Ok : ShellUi.Accent;
-        var remaining = FocusLabel();
-        var phase = Focus.IsActive ? Focus.PhaseLabel.ToUpperInvariant() : "";
-        var right = left + width;
-        var contentLeft = left + 16;
-        var contentRight = right - 16;
         // Everything on this card starts below the header band: a 20px countdown
         // set from the card's top edge ran straight under the management cluster
         // that appears on hover.
@@ -3594,38 +3587,96 @@ public sealed class IslandShell
 
         if (Focus.IsActive)
         {
-            // The countdown is the card's figure while a session runs, so it is
-            // set at display weight; the phase sits opposite it as a tracked
-            // kicker, baseline-aligned with the figures it names.
-            TextKit.Draw(canvas, remaining, contentLeft, top + bodyTop, 20,
-                isBreak ? ShellUi.Ok : ShellUi.Text, TextKit.Monospace);
-            var phaseWidth = TextKit.MeasureTracked(phase, 9f, TextKit.Monospace, 0.5f);
-            var maxPhaseWidth = Math.Max(0, contentRight - (contentLeft + 70) - 12);
-            TextKit.Draw(canvas, ShellUi.Ellipsize(phase, (float)maxPhaseWidth, 9f, TextKit.Monospace),
-                contentRight - Math.Min(phaseWidth, maxPhaseWidth), top + bodyTop + 11, 9f,
-                accent, TextKit.Monospace, tracking: 0.5f);
-        }
-        else
-        {
-            // Idle: a kicker instead of a centred sentence — the presets below
-            // are the instruction, and a line of prose explaining a row of
-            // buttons is one line too many.
-            TextKit.Draw(canvas, "CHOOSE A SESSION", contentLeft, top + bodyTop, 9f,
-                ShellUi.Fade(accent, 0.9f), TextKit.Monospace, tracking: 0.5f);
+            // A running session is the desk widget's card, at this card's size:
+            // the ring is the figure and the controls keep the column beside it.
+            DrawFocusRing(canvas, left, top, width, accent, isBreak);
+            return;
         }
 
-        // The track only exists while a session does: an empty groove under a
-        // kicker is a rule with nothing to say.
-        var progress = Focus.ProgressAt(DateTimeOffset.UtcNow);
-        if (progress > 0.01)
-        {
-            var barWidth = Math.Max(0, contentRight - contentLeft);
-            const float barY = 58f;
-            FillRound(canvas, contentLeft, top + barY, barWidth, 4, 2, ShellUi.Hairline);
-            FillRound(canvas, contentLeft, top + barY, (float)(barWidth * progress), 4, 2,
-                ShellUi.Fade(accent, 0.9));
-        }
+        // Idle: a kicker instead of a centred sentence — the presets below are
+        // the instruction, and a line of prose explaining a row of buttons is
+        // one line too many.
+        TextKit.Draw(canvas, "CHOOSE A SESSION", left + 16, top + bodyTop, 9f,
+            ShellUi.Fade(accent, 0.9f), TextKit.Monospace, tracking: 0.5f);
         DrawFocusActions(canvas, left, top, width, accent);
+    }
+
+    /// <summary>The running focus card, ported from the desk widget: the elapsed
+    /// part of the block poured over a quiet ring, with the countdown and its
+    /// phase set inside it, the block's end time beneath, and pause / resume and
+    /// skip as two quiet transport discs beside it. The study's card is taller;
+    /// this one is 172px, so the ring takes the left and the rest the column.
+    /// Stop, auto-break and quiet stay as chips in that column — a control you
+    /// reach for mid-session must not be behind a hover.</summary>
+    private void DrawFocusRing(SKCanvas canvas, float left, float top, float width,
+        Col accent, bool isBreak)
+    {
+        var radius = (float)(FocusWidgetLayout.RingDiameter / 2);
+        var ringCx = left + (float)FocusWidgetLayout.RingLeft + radius;
+        var ringCy = top + (float)FocusWidgetLayout.RingTop + radius;
+
+        ShellUi.DrawRing(canvas, ringCx, ringCy,
+            radius - (float)(FocusWidgetLayout.RingStroke / 2),
+            (float)FocusWidgetLayout.RingStroke, Focus.ProgressAt(DateTimeOffset.UtcNow),
+            ShellUi.Hairline, ShellUi.Fade(accent, 0.9));
+
+        // Inside the ring: the countdown is the figure, the phase a tracked
+        // kicker under it. They are one group, centred on the ring's centre.
+        TextKit.DrawCentered(canvas, FocusLabel(), ringCx, ringCy - 6, 15,
+            isBreak ? ShellUi.Ok : ShellUi.Text, TextKit.Semibold, tracking: -0.2f);
+        var phase = Focus.PhaseLabel.ToUpperInvariant();
+        var phaseWidth = TextKit.MeasureTracked(phase, 7.5f, TextKit.Monospace, 0.4f);
+        TextKit.Draw(canvas, phase, ringCx - phaseWidth / 2, ringCy + 4, 7.5f,
+            ShellUi.Fade(accent, 0.9f), TextKit.Monospace, tracking: 0.4f);
+
+        // The block's end time, under the ring: a running session's one
+        // absolute number, and the answer to "how much longer?" without
+        // arithmetic. A pause freezes the remaining time, so it moves with it.
+        var end = DateTimeOffset.Now + Focus.RemainingAt(DateTimeOffset.UtcNow);
+        var ends = (isBreak ? "BREAK ENDS " : "ENDS AT ") + end.ToString(
+            CurrentSettings.General.Use24HourClock ? "H:mm" : "h:mm tt").ToUpperInvariant();
+        // Left-aligned on the card's 16px grid rather than centred under the
+        // ring: the caption is wider than the ring, and centring it set the
+        // line 6px left of that grid on every card.
+        TextKit.Draw(canvas, ShellUi.Ellipsize(ends, 96f, 9f, TextKit.Monospace), left + 16,
+            top + (float)FocusWidgetLayout.EndsAtY, 9f, ShellUi.Fade(ShellUi.Muted, 0.95f),
+            TextKit.Monospace, tracking: 0.35f);
+
+        // Transport beside the ring: pause / resume and skip are the two things
+        // you reach for mid-block, so they are discs with the same glyphs the
+        // media card uses rather than chips with words.
+        var columnLeft = left + (float)(FocusWidgetLayout.RingLeft +
+            FocusWidgetLayout.RingDiameter + FocusWidgetLayout.RingGutter);
+        var discRadius = (float)(FocusWidgetLayout.DiscDiameter / 2);
+        var discCy = top + (float)FocusWidgetLayout.DiscRowY;
+        var paused = Focus.Status == FocusTimerStatus.Paused;
+        DrawFocusDisc(canvas, columnLeft + discRadius, discCy,
+            paused ? "\uE768" : "\uE769", paused ? ResumeFocus : PauseFocus);
+        DrawFocusDisc(canvas, columnLeft + discRadius * 3 + 8, discCy, "\uE893", SkipFocus);
+
+        DrawFocusActions(canvas, columnLeft, top,
+            (float)FocusWidgetLayout.RingColumnWidth(width), accent);
+    }
+
+    /// <summary>One round transport control on the focus card: a quiet disc that
+    /// brightens under the pointer, with the glyph the media card uses for the
+    /// same action.</summary>
+    private void DrawFocusDisc(SKCanvas canvas, float cx, float cy, string glyph, Action onClick)
+    {
+        var radius = (float)(FocusWidgetLayout.DiscDiameter / 2);
+        var bounds = new SKRect(cx - radius, cy - radius, cx + radius, cy + radius);
+        // The card body can be drawn through the widget's size scale, so the
+        // hover uses the same pointer frame as the press rather than the raw
+        // cursor against local coordinates.
+        var hovering = IsPointerOver(bounds);
+        var pressed = IsPressed(bounds);
+        if (hovering || pressed) AnyHoverButton = true;
+        ShellUi.FillCircle(canvas, cx, cy, radius,
+            hovering || pressed ? ShellUi.CardHover : ShellUi.Fade(ShellUi.Text, 0.05f));
+        if (pressed) ShellUi.FillCircle(canvas, cx, cy, radius, PressVeil);
+        ShellUi.DrawGlyph(canvas, glyph, cx, cy, 11.5f,
+            hovering || pressed ? ShellUi.Text : ShellUi.Fade(ShellUi.Text, 0.82f));
+        RegisterButton(bounds, onClick);
     }
 
     private const string ClipboardHint = "Nothing copied yet — text, files and images you copy will appear here.";
@@ -3844,8 +3895,7 @@ public sealed class IslandShell
 
     private void DrawFocusActions(SKCanvas canvas, float left, float top, float width, Col accent)
     {
-        var idle = !Focus.IsActive;
-        if (idle)
+        if (!Focus.IsActive)
         {
             // Presets are laid out as two balanced rows, leaving comfortable
             // breathing room inside the card at every scale.
@@ -3881,24 +3931,19 @@ public sealed class IslandShell
             return;
         }
 
-        var chipLabels = new[]
-        {
-            Focus.Status == FocusTimerStatus.Paused ? "resume" : "pause",
-            "skip", "stop", "auto-break",
-        };
+        // Running: stop and auto-break are the two chips; pause / resume and
+        // skip are the transport discs beside the ring.
+        var chipLabels = new[] { "stop", "auto-break" };
         var chipWidths = chipLabels.Select(label => TextKit.Measure(label, 11f, TextKit.Semibold) + 24).ToArray();
         var centers = FocusWidgetLayout.CenteredChipCenters(width,
             chipWidths.Select(value => (double)value).ToArray(), gap: 6);
-        var cy = top + (float)FocusWidgetLayout.ActiveChipRowY;
-        var toggle = ChipCentered(canvas, chipLabels[0], left + (float)centers[0], cy,
-            Focus.Status == FocusTimerStatus.Paused);
-        RegisterButton(toggle, Focus.Status == FocusTimerStatus.Paused ? ResumeFocus : PauseFocus);
-        RegisterButton(ChipCentered(canvas, chipLabels[1], left + (float)centers[1], cy, false), SkipFocus);
-        RegisterButton(ChipCentered(canvas, chipLabels[2], left + (float)centers[2], cy, false), StopFocus);
-        RegisterButton(ChipCentered(canvas, chipLabels[3], left + (float)centers[3], cy, LoopEnabled), ToggleLoop);
-        var bottomChipWidth = TextKit.Measure("quiet", 11f, TextKit.Semibold) + 24;
-        var bottomChipCenter = FocusWidgetLayout.CenteredChipCenters(width, [bottomChipWidth])[0];
-        RegisterButton(ChipCentered(canvas, "quiet", left + (float)bottomChipCenter, top + (float)FocusWidgetLayout.ChipRowThreeY, FocusQuietEnabled), ToggleFocusQuiet);
+        var cy = top + (float)FocusWidgetLayout.ActionRowY;
+        RegisterButton(ChipCentered(canvas, chipLabels[0], left + (float)centers[0], cy, false), StopFocus);
+        RegisterButton(ChipCentered(canvas, chipLabels[1], left + (float)centers[1], cy, LoopEnabled), ToggleLoop);
+        var quietWidth = TextKit.Measure("quiet", 11f, TextKit.Semibold) + 24;
+        var quietCenter = FocusWidgetLayout.CenteredChipCenters(width, [quietWidth])[0];
+        RegisterButton(ChipCentered(canvas, "quiet", left + (float)quietCenter,
+            top + (float)FocusWidgetLayout.QuietRowY, FocusQuietEnabled), ToggleFocusQuiet);
     }
 
     /// <summary>Whether the persisted preset matches the given minutes — the

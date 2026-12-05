@@ -99,12 +99,34 @@ public class PanelLayoutTests
             FocusWidgetLayout.ChipRowOneY,
             FocusWidgetLayout.ChipRowTwoY,
             FocusWidgetLayout.ChipRowThreeY,
-            FocusWidgetLayout.ActiveChipRowY,
+            FocusWidgetLayout.DiscRowY + FocusWidgetLayout.DiscDiameter / 2,
+            FocusWidgetLayout.ActionRowY,
+            FocusWidgetLayout.QuietRowY,
         };
 
         Assert.All(rowYs, rowY => Assert.InRange((rowY + chipHalfHeight) * factor, 0, cardHeight));
         Assert.True((FocusWidgetLayout.ChipRowThreeY + chipHalfHeight + 8) * factor < cardHeight,
             "The bottom focus controls must leave visible padding before the card border.");
+        // The running card's ring and the end time under it are one group: the
+        // whole figure has to clear the card's border at every size.
+        Assert.True((FocusWidgetLayout.RingTop + FocusWidgetLayout.RingDiameter) * factor < cardHeight,
+            "The focus ring must fit inside the scaled card.");
+        Assert.True((FocusWidgetLayout.EndsAtY + 12) * factor < cardHeight,
+            "The end time under the ring must leave padding before the card border.");
+    }
+
+    [Theory]
+    [InlineData(370)]
+    [InlineData(290)]
+    public void FocusRingColumn_LeavesARealColumnAtEveryCardWidth(double width)
+    {
+        // 370 is a full-width card and 290 the two-column one; the ring and its
+        // gutter must leave room for the chips, and the whole row has to stay
+        // inside the card with the same inset on both sides.
+        var column = FocusWidgetLayout.RingColumnWidth(width);
+        Assert.InRange(column, 150, width - 120);
+        Assert.True(FocusWidgetLayout.RingLeft + FocusWidgetLayout.RingDiameter +
+            FocusWidgetLayout.RingGutter + column + FocusWidgetLayout.RingLeft <= width + 0.001);
     }
 
     [Fact]
