@@ -64,7 +64,7 @@ PY
 | Light gradient `#F7F3EA → #EDE7DB`, muted `#6C6458` | `ThemeService.cs` |
 | Panel 398 wide, r32, content-driven height (532 in the app; the mock draws the cards to 524 for the four shown); cards 370, r13, 88/86/112/124; 12px gaps | `IslandShell.ExpandedWidth`, `ExpandedHeight`, `PanelCards`, `WidgetCardHeight` |
 | Card stack scrolls under the header when taller than the panel; hairline thumb at the right inset | `IslandShell.PanelScrollRange`, `PanelContentExtent`, `DrawPanel` |
-| Focus ring 84px at the card's left, 6px track; end time under it; pause / skip discs 30px at the column top; stop / auto-break / quiet chips at 90 / 124 | `FocusWidgetLayout.RingTop`, `RingDiameter`, `RingStroke`, `EndsAtY`, `DiscDiameter`, `DiscRowY`, `ActionRowY`, `QuietRowY`, `RingColumnWidth` |
+| Focus ring 84px at the card's left, 6px track; end time under it; pause / skip discs 30px at the column top; stop / auto-break / quiet chips at 90 / 124, stacked 90 / 118 and quiet 146 when the column cannot hold the pair | `FocusWidgetLayout.RingTop`, `RingDiameter`, `RingStroke`, `EndsAtY`, `DiscDiameter`, `DiscRowY`, `ActionRowY`, `QuietRowY`, `StackedChipOneY`, `StackedChipTwoY`, `StackedQuietY`, `RingColumnWidth`, `ChipsFitOneRow` |
 | System meters: 3px ticks 4px apart, 4px tall, filled from the left (two dashed strokes in the app) | `ShellUi.DrawTickMeter`, `IslandShell.DrawSystemWidget` |
 | Pill 44 high, 150 min, y=10 (Island) / −13 (Notch) | `MiniHeight`, `MiniWidthMin`, `IslandTopMini`, `NotchTopMini` |
 | Panel y=12 (Island) / −6 (Notch); header +66 cards | `IslandTopPanel`, `NotchTopPanel`, `PanelCards` |

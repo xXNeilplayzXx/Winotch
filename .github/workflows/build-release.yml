@@ -15,6 +15,10 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          # The release body reads the tag's section header and the compare
+          # link names the previous tag, so the whole tag history is needed.
+          fetch-depth: 0
 
       - name: Setup .NET
         uses: actions/setup-dotnet@v4
@@ -52,7 +56,24 @@ jobs:
         run: |
           gh release view $env:GITHUB_REF_NAME *> $null
           if ($LASTEXITCODE -ne 0) {
-            gh release create $env:GITHUB_REF_NAME --title "Winotch $env:GITHUB_REF_NAME" --generate-notes
+            # The tag's section of the README is the release body, so the page
+            # reads like the repository's notes; the generated commit list is
+            # only the fallback for a tag without a section.
+            $heading = "## Release notes ($env:GITHUB_REF_NAME)"
+            $text = Get-Content README.md -Raw
+            $start = $text.IndexOf($heading)
+            if ($start -ge 0) {
+              $bodyStart = $start + $heading.Length
+              $end = $text.IndexOf("`n## ", $bodyStart)
+              if ($end -lt 0) { $end = $text.Length }
+              $previous = git describe --tags --abbrev=0 "$env:GITHUB_REF_NAME^"
+              $compare = "https://github.com/$env:GITHUB_REPOSITORY/compare/$previous...$env:GITHUB_REF_NAME"
+              $notes = $text.Substring($bodyStart, $end - $bodyStart).Trim()
+              Set-Content -Path release-notes.md -Value "$notes`n`n**Full Changelog**: $compare"
+              gh release create $env:GITHUB_REF_NAME --title "Winotch $env:GITHUB_REF_NAME" --notes-file release-notes.md
+            } else {
+              gh release create $env:GITHUB_REF_NAME --title "Winotch $env:GITHUB_REF_NAME" --generate-notes
+            }
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
           gh release upload $env:GITHUB_REF_NAME "Winotch-$env:GITHUB_REF_NAME-x64.zip" --clobber

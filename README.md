@@ -143,9 +143,15 @@ Architecture inspiration: [DynamicWin](https://github.com/FlorianButz/DynamicWin
 
 Winotch itself is source-available under the [PolyForm Strict License 1.0.0](LICENSE). You're free to read it, build it, and use it for any noncommercial purpose — personal use, study, hobby projects, or at a charity, school, public research body, or government institution. You may not use it commercially, redistribute it, or publish modified or derived versions. It isn't OSI open source, so it isn't meant for package managers or the Microsoft Store.
 
-## Release notes (v5.4.1)
+## Release notes (v5.4.2)
 
-- **The running focus card's captions stop truncating.** A break block's end time read *BREAK ENDS 10:51 AM*, 109px against the 96px the ring's grid leaves for the line — the one caption that ellipsized. Both phases now read *ENDS AT*; the ring already says *BREAK* when it is one. On a two-column card laid out at the Large widget scale, stop and auto-break step their labels down from 11px to 9px so the pair stays inside the column instead of pressing through the ring's gutter and the card's right inset.
+- **The running card's chips stack instead of shrinking.** On a two-column card laid out at the Large widget scale the ring's column leaves 120px while stop and auto-break measure 132 together, and a wider installed typeface needs more still. The pair now stacks one chip per row under the transport discs, quiet moving to the bottom row — the three never press through the ring's gutter or the card's inset, and no font is asked to shrink. v5.4.1's step to 9px is gone.
+- **A tag's release page carries its notes on first publish.** The workflow reads the tag's section from this README when it creates the release, and only falls back to GitHub's generated commit list when the tag has none — v5.4.0's page had to be patched by hand because the workflow had nothing to publish.
+- **Housekeeping:** version is now 5.4.2. The Classic preview draws the stacked row too, and the panel's tests gate the one-row decision at the measured widths and the stack's vertical fit.
+
+## Previous release notes (v5.4.1)
+
+- **The running focus card's captions stop truncating.** A break block's end time read *BREAK ENDS 10:51 AM*, 109px against the 96px the ring's grid leaves for the line — the one caption that ellipsized. Both phases now read *ENDS AT*; the ring already says *BREAK* when it is one. On a two-column card laid out at the Large widget scale, stop and auto-break step their labels down from 11px to 9px so the pair fits the column at the design's own typeface instead of pressing through the ring's gutter and the card's right inset — v5.4.2 stacks the pair instead, so a wider installed face fits too.
 - **The running card's chips are their own code.** Presets and running chips are two methods now, and the ring draws with a paint of its own, so the shared outline no longer clears a dash it never used and the tick meters no longer leave one behind.
 - **Housekeeping:** version is now 5.4.1. The panel's tests cover the ring's column at the Large scale as well as at the two card widths.
 

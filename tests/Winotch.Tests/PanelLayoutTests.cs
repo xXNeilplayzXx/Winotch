@@ -102,6 +102,9 @@ public class PanelLayoutTests
             FocusWidgetLayout.DiscRowY + FocusWidgetLayout.DiscDiameter / 2,
             FocusWidgetLayout.ActionRowY,
             FocusWidgetLayout.QuietRowY,
+            FocusWidgetLayout.StackedChipOneY,
+            FocusWidgetLayout.StackedChipTwoY,
+            FocusWidgetLayout.StackedQuietY,
         };
 
         Assert.All(rowYs, rowY => Assert.InRange((rowY + chipHalfHeight) * factor, 0, cardHeight));
@@ -130,6 +133,29 @@ public class PanelLayoutTests
         Assert.True(column > 100, "The ring's column must leave room for the chips.");
         Assert.True(FocusWidgetLayout.RingLeft + FocusWidgetLayout.RingDiameter +
             FocusWidgetLayout.RingGutter + column + FocusWidgetLayout.RingLeft <= card + 0.001);
+    }
+
+    [Theory]
+    [InlineData(238.0, 46.3, 79.5, true)]   // 370px card: the pair fits one row
+    [InlineData(186.3, 46.3, 79.5, true)]   // 290px card, Standard: still one row
+    [InlineData(120.2, 46.3, 79.5, false)]  // 290px card, Large: the pair stacks
+    public void FocusRunningChips_FitOneRowOrStack(double columnWidth, double first,
+        double second, bool oneRow) =>
+        Assert.Equal(oneRow, FocusWidgetLayout.ChipsFitOneRow(columnWidth, first, second));
+
+    [Fact]
+    public void FocusStackedChips_StayClearOfTheDiscsAndTheCardsPad()
+    {
+        // The stacked pair never overlaps the transport discs above it or the
+        // card's border below, and quiet keeps the same clearance.
+        var discBottom = FocusWidgetLayout.DiscRowY + FocusWidgetLayout.DiscDiameter / 2;
+        Assert.All(
+            new[]
+            {
+                FocusWidgetLayout.StackedChipOneY, FocusWidgetLayout.StackedChipTwoY,
+                FocusWidgetLayout.StackedQuietY,
+            },
+            cy => Assert.InRange(cy + 14, discBottom + 4, FocusWidgetLayout.CardHeight - 8));
     }
 
     [Fact]

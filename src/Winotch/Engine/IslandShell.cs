@@ -3939,31 +3939,33 @@ public sealed class IslandShell
     private void DrawFocusRunChips(SKCanvas canvas, float left, float top, float width)
     {
         var chipLabels = new[] { "stop", "auto-break" };
-        // A chip's label does not follow the widget scale, so at the Large
-        // scale a two-column card leaves 120px for a pair that measures 132 at
-        // 11px. The chips step down to the size the column can hold rather
-        // than press through the ring's gutter and the card's right inset.
-        var chipSize = 11f;
-        while (chipSize > 9f && !FocusChipsFit(width, chipSize, chipLabels)) chipSize--;
-        var chipWidths = chipLabels.Select(label => TextKit.Measure(label, chipSize, TextKit.Semibold) + 24).ToArray();
-        var centers = FocusWidgetLayout.CenteredChipCenters(width,
-            chipWidths.Select(value => (double)value).ToArray(), gap: 6);
-        var cy = top + (float)FocusWidgetLayout.ActionRowY;
-        RegisterButton(ChipCentered(canvas, chipLabels[0], left + (float)centers[0], cy, false, chipSize), StopFocus);
-        RegisterButton(ChipCentered(canvas, chipLabels[1], left + (float)centers[1], cy, LoopEnabled, chipSize), ToggleLoop);
-        var quietWidth = TextKit.Measure("quiet", chipSize, TextKit.Semibold) + 24;
+        var chipWidths = chipLabels.Select(label => TextKit.Measure(label, 11f, TextKit.Semibold) + 24).ToArray();
+        var widths = chipWidths.Select(value => (double)value).ToArray();
+        // A two-column card laid out at the Large widget scale leaves 120px in
+        // the column while the pair measures 132 at the chip size, and a wider
+        // installed family needs more still. One chip per row fits both, so the
+        // pair stacks instead of shrinking type or pressing out of the card.
+        var oneRow = FocusWidgetLayout.ChipsFitOneRow(width, widths[0], widths[1]);
+        var firstCenter = FocusWidgetLayout.CenteredChipCenters(width, [widths[0]])[0];
+        var secondCenter = FocusWidgetLayout.CenteredChipCenters(width, [widths[1]])[0];
+        var firstY = top + (float)FocusWidgetLayout.StackedChipOneY;
+        var secondY = top + (float)FocusWidgetLayout.StackedChipTwoY;
+        if (oneRow)
+        {
+            var centers = FocusWidgetLayout.CenteredChipCenters(width, widths, gap: 6);
+            firstCenter = centers[0];
+            secondCenter = centers[1];
+            firstY = top + (float)FocusWidgetLayout.ActionRowY;
+            secondY = firstY;
+        }
+        var quietY = top + (float)(oneRow
+            ? FocusWidgetLayout.QuietRowY
+            : FocusWidgetLayout.StackedQuietY);
+        RegisterButton(ChipCentered(canvas, chipLabels[0], left + (float)firstCenter, firstY, false), StopFocus);
+        RegisterButton(ChipCentered(canvas, chipLabels[1], left + (float)secondCenter, secondY, LoopEnabled), ToggleLoop);
+        var quietWidth = TextKit.Measure("quiet", 11f, TextKit.Semibold) + 24;
         var quietCenter = FocusWidgetLayout.CenteredChipCenters(width, [quietWidth])[0];
-        RegisterButton(ChipCentered(canvas, "quiet", left + (float)quietCenter,
-            top + (float)FocusWidgetLayout.QuietRowY, FocusQuietEnabled, chipSize), ToggleFocusQuiet);
-    }
-
-    /// <summary>Whether the running card's chips fit its column at a text
-    /// size: each chip is its label plus 24px of padding, 6px apart.</summary>
-    private static bool FocusChipsFit(float columnWidth, float size, string[] labels)
-    {
-        var total = 6f * (labels.Length - 1);
-        foreach (var label in labels) total += TextKit.Measure(label, size, TextKit.Semibold) + 24;
-        return total <= columnWidth;
+        RegisterButton(ChipCentered(canvas, "quiet", left + (float)quietCenter, quietY, FocusQuietEnabled), ToggleFocusQuiet);
     }
 
     /// <summary>Whether the persisted preset matches the given minutes — the
@@ -4242,12 +4244,11 @@ public sealed class IslandShell
         }
     }
 
-    private SKRect ChipCentered(SKCanvas canvas, string text, float centerX, float cy, bool selected,
-        float size = 11f)
+    private SKRect ChipCentered(SKCanvas canvas, string text, float centerX, float cy, bool selected)
     {
-        var w = TextKit.Measure(text, size, TextKit.Semibold) + 24;
+        var w = TextKit.Measure(text, 11f, TextKit.Semibold) + 24;
         var left = centerX - w / 2;
-        DrawChip(canvas, text, left, cy, w, selected, size);
+        DrawChip(canvas, text, left, cy, w, selected);
         return new SKRect(left, cy - 14, left + w, cy + 14);
     }
 
@@ -4259,8 +4260,7 @@ public sealed class IslandShell
         return new SKRect(left, cy - 14, right, cy + 14);
     }
 
-    private void DrawChip(SKCanvas canvas, string text, float left, float cy, float w, bool selected,
-        float size = 11f)
+    private void DrawChip(SKCanvas canvas, string text, float left, float cy, float w, bool selected)
     {
         var bounds = new SKRect(left, cy - 14, left + w, cy + 14);
         var hovering = bounds.Contains(new SKPoint((float)_cursorX, (float)_cursorY));
@@ -4301,7 +4301,7 @@ public sealed class IslandShell
                 ShellUi.Fade(ShellUi.Text, 0.24f));
         }
         if (pressed) FillRound(canvas, left, cy - 14, w, 28, 14, PressVeil);
-        TextKit.DrawCentered(canvas, text, left + w / 2, cy, size, fg, TextKit.Semibold);
+        TextKit.DrawCentered(canvas, text, left + w / 2, cy, 11f, fg, TextKit.Semibold);
         canvas.Restore();
     }
 
