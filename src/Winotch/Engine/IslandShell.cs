@@ -1491,7 +1491,10 @@ public sealed class IslandShell
     private (float Left, float Width)[] ColumnRects(float panelLeft, float panelWidth)
     {
         const float pad = 14f;
-        if (UseColumns(CurrentSettings) && panelWidth >= pad * 2 + ColumnGap + 200)
+        // Two columns only when each card can hold the focus card's ring and
+        // its widest chip: an 800x600 desktop at 175% zoom keeps one.
+        if (UseColumns(CurrentSettings) &&
+            panelWidth >= pad * 2 + ColumnGap + (float)FocusWidgetLayout.MinimumCardWidth)
         {
             var colW = (panelWidth - pad * 2 - (float)ColumnGap) / 2;
             return new[] { (panelLeft + pad, colW), (panelLeft + pad + colW + (float)ColumnGap, colW) };
@@ -3904,14 +3907,16 @@ public sealed class IslandShell
         // breathing room inside the card at every scale.
         var rowY = top + (float)FocusWidgetLayout.ChipRowOneY;
         var presetLabels = new[] { "15 / 5", "25 / 5", "50 / 10", "90 / 20" };
-        var presetWidths = presetLabels.Select(label => TextKit.Measure(label, 11f, TextKit.Semibold) + 24).ToArray();
+                    var presetWidths = presetLabels
+                .Select(label => TextKit.Measure(label, 11f, TextKit.Semibold) + ShellUi.ChipPadding)
+                .ToArray();
         var firstCenters = FocusWidgetLayout.CenteredChipCenters(width,
             presetWidths.Take(2).Select(value => (double)value).ToArray(), gap: 8);
         var secondCenters = FocusWidgetLayout.CenteredChipCenters(width,
             new[]
             {
-                (double)(TextKit.Measure("custom…", 11f, TextKit.Semibold) + 24),
-                (double)(TextKit.Measure("auto-break", 11f, TextKit.Semibold) + 24),
+                                    (double)(TextKit.Measure("custom…", 11f, TextKit.Semibold) + ShellUi.ChipPadding),
+                    (double)(TextKit.Measure("auto-break", 11f, TextKit.Semibold) + ShellUi.ChipPadding),
             }, gap: 8);
         for (var i = 0; i < 2; i++)
         {
@@ -3939,7 +3944,16 @@ public sealed class IslandShell
     private void DrawFocusRunChips(SKCanvas canvas, float left, float top, float width)
     {
         var chipLabels = new[] { "stop", "auto-break" };
-        var chipWidths = chipLabels.Select(label => TextKit.Measure(label, 11f, TextKit.Semibold) + 24).ToArray();
+        // A chip never leaves the column: each label is fitted to it first, so
+        // a card narrower than one label (a 400%-scaled desktop) ellipsizes
+        // instead of painting over the ring.
+        var labelBudget = Math.Max(8f, width - ShellUi.ChipPadding);
+        var fitted = chipLabels
+            .Select(label => ShellUi.Ellipsize(label, labelBudget, 11f, TextKit.Semibold))
+            .ToArray();
+        var chipWidths = fitted
+            .Select(label => TextKit.Measure(label, 11f, TextKit.Semibold) + ShellUi.ChipPadding)
+            .ToArray();
         var widths = chipWidths.Select(value => (double)value).ToArray();
         // A two-column card laid out at the Large widget scale leaves 120px in
         // the column while the pair measures 132 at the chip size, and a wider
@@ -3952,7 +3966,8 @@ public sealed class IslandShell
         var secondY = top + (float)FocusWidgetLayout.StackedChipTwoY;
         if (oneRow)
         {
-            var centers = FocusWidgetLayout.CenteredChipCenters(width, widths, gap: 6);
+            var centers = FocusWidgetLayout.CenteredChipCenters(width, widths,
+                gap: FocusWidgetLayout.ChipGap);
             firstCenter = centers[0];
             secondCenter = centers[1];
             firstY = top + (float)FocusWidgetLayout.ActionRowY;
@@ -3961,9 +3976,9 @@ public sealed class IslandShell
         var quietY = top + (float)(oneRow
             ? FocusWidgetLayout.QuietRowY
             : FocusWidgetLayout.StackedQuietY);
-        RegisterButton(ChipCentered(canvas, chipLabels[0], left + (float)firstCenter, firstY, false), StopFocus);
-        RegisterButton(ChipCentered(canvas, chipLabels[1], left + (float)secondCenter, secondY, LoopEnabled), ToggleLoop);
-        var quietWidth = TextKit.Measure("quiet", 11f, TextKit.Semibold) + 24;
+        RegisterButton(ChipCentered(canvas, fitted[0], left + (float)firstCenter, firstY, false), StopFocus);
+        RegisterButton(ChipCentered(canvas, fitted[1], left + (float)secondCenter, secondY, LoopEnabled), ToggleLoop);
+        var quietWidth = TextKit.Measure("quiet", 11f, TextKit.Semibold) + ShellUi.ChipPadding;
         var quietCenter = FocusWidgetLayout.CenteredChipCenters(width, [quietWidth])[0];
         RegisterButton(ChipCentered(canvas, "quiet", left + (float)quietCenter, quietY, FocusQuietEnabled), ToggleFocusQuiet);
     }
@@ -4246,7 +4261,7 @@ public sealed class IslandShell
 
     private SKRect ChipCentered(SKCanvas canvas, string text, float centerX, float cy, bool selected)
     {
-        var w = TextKit.Measure(text, 11f, TextKit.Semibold) + 24;
+        var w = TextKit.Measure(text, 11f, TextKit.Semibold) + ShellUi.ChipPadding;
         var left = centerX - w / 2;
         DrawChip(canvas, text, left, cy, w, selected);
         return new SKRect(left, cy - 14, left + w, cy + 14);
@@ -4254,7 +4269,7 @@ public sealed class IslandShell
 
     private SKRect ChipRight(SKCanvas canvas, string text, float right, float cy, bool selected)
     {
-        var w = TextKit.Measure(text, 11f, TextKit.Semibold) + 24;
+        var w = TextKit.Measure(text, 11f, TextKit.Semibold) + ShellUi.ChipPadding;
         var left = right - w;
         DrawChip(canvas, text, left, cy, w, selected);
         return new SKRect(left, cy - 14, right, cy + 14);
@@ -4263,7 +4278,10 @@ public sealed class IslandShell
     private void DrawChip(SKCanvas canvas, string text, float left, float cy, float w, bool selected)
     {
         var bounds = new SKRect(left, cy - 14, left + w, cy + 14);
-        var hovering = bounds.Contains(new SKPoint((float)_cursorX, (float)_cursorY));
+        // The card body can be drawn through the widget's size scale, so hover
+        // maps through the same frame as the press; the raw cursor is offset
+        // at Compact and Large.
+        var hovering = IsPointerOver(bounds);
         var pressed = IsPressed(bounds);
         if (hovering) AnyHoverButton = true;
         // A chip is a button, not a lozenge. At rest it is an outline on the

@@ -658,7 +658,7 @@ function drawFocusCard(x, y, w, h, t, glass) {
   const widths = chips.map(c => measure(c, 11, '600') + 24);
   // One chip per row when the column cannot hold the pair (the app's
   // FocusWidgetLayout.ChipsFitOneRow gate: a 290/Large card leaves 120
-  // for a pair that measures 132): stacked 90 / 118, quiet at 146.
+  // for a pair that measures 132): stacked 90 / 120 / 150.
   const oneRow = widths[0] + widths[1] + 6 <= columnWidth;
   if (oneRow) {
     let ccx = columnLeft + (columnWidth - widths[0] - widths[1] - 6) / 2;
@@ -668,10 +668,10 @@ function drawFocusCard(x, y, w, h, t, glass) {
     });
   } else {
     chips.forEach((c, i) => {
-      cardChip(c, columnLeft + columnWidth / 2, y + (i === 0 ? 90 : 118), t, false);
+      cardChip(c, columnLeft + columnWidth / 2, y + (i === 0 ? 90 : 120), t, false);
     });
   }
-  cardChip('quiet', columnLeft + columnWidth / 2, y + (oneRow ? 124 : 146), t, false);
+  cardChip('quiet', columnLeft + columnWidth / 2, y + (oneRow ? 124 : 150), t, false);
 }
 
 function drawClipboardCard(x, y, w, h, t, glass) {

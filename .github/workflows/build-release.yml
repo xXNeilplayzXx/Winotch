@@ -66,10 +66,15 @@ jobs:
               $bodyStart = $start + $heading.Length
               $end = $text.IndexOf("`n## ", $bodyStart)
               if ($end -lt 0) { $end = $text.Length }
-              $previous = git describe --tags --abbrev=0 "$env:GITHUB_REF_NAME^"
-              $compare = "https://github.com/$env:GITHUB_REPOSITORY/compare/$previous...$env:GITHUB_REF_NAME"
               $notes = $text.Substring($bodyStart, $end - $bodyStart).Trim()
-              Set-Content -Path release-notes.md -Value "$notes`n`n**Full Changelog**: $compare"
+              # A first tag has no previous one: publish the notes without a
+              # compare link rather than a broken one.
+              $previous = git describe --tags --abbrev=0 "$env:GITHUB_REF_NAME^" 2>$null
+              if ($LASTEXITCODE -eq 0 -and $previous) {
+                $compare = "https://github.com/$env:GITHUB_REPOSITORY/compare/$previous...$env:GITHUB_REF_NAME"
+                $notes = "$notes`n`n**Full Changelog**: $compare"
+              }
+              Set-Content -Path release-notes.md -Value $notes
               gh release create $env:GITHUB_REF_NAME --title "Winotch $env:GITHUB_REF_NAME" --notes-file release-notes.md
             } else {
               gh release create $env:GITHUB_REF_NAME --title "Winotch $env:GITHUB_REF_NAME" --generate-notes

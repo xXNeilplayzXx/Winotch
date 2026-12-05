@@ -143,7 +143,14 @@ Architecture inspiration: [DynamicWin](https://github.com/FlorianButz/DynamicWin
 
 Winotch itself is source-available under the [PolyForm Strict License 1.0.0](LICENSE). You're free to read it, build it, and use it for any noncommercial purpose — personal use, study, hobby projects, or at a charity, school, public research body, or government institution. You may not use it commercially, redistribute it, or publish modified or derived versions. It isn't OSI open source, so it isn't meant for package managers or the Microsoft Store.
 
-## Release notes (v5.4.2)
+## Release notes (v5.4.3)
+
+- **A narrow window keeps the running card whole.** The panel lays two columns out only when each card is at least 218 DIP — the ring, its gutters and the widest running chip's column — so an 800×600 desktop at 175% zoom gets full-width cards instead of a 42px column. And a chip's label now fits the column it is drawn in, ellipsizing at the extreme end where even one chip is wider (a 400%-scaled desktop) instead of painting over the ring.
+- **The stacked pair keeps a 2px gap.** Stop, auto-break and quiet move to 90 / 120 / 150, so the column reads as three chips rather than a merged block and the card keeps its bottom padding.
+- **Hover follows the card's frame.** A focus chip's hover now maps through the widget's size scale like the transport discs beside it, so at Compact or Large the pointer lights the chip it is over.
+- **Housekeeping:** version is now 5.4.3. Chip padding and the row gap live in one constant each (`ShellUi.ChipPadding`, `FocusWidgetLayout.ChipGap`), the panel tests check the stack's top edge and the narrowest two-column card, and the release workflow only writes the compare link when it can find a previous tag.
+
+## Previous release notes (v5.4.2)
 
 - **The running card's chips stack instead of shrinking.** On a two-column card laid out at the Large widget scale the ring's column leaves 120px while stop and auto-break measure 132 together, and a wider installed typeface needs more still. The pair now stacks one chip per row under the transport discs, quiet moving to the bottom row — the three never press through the ring's gutter or the card's inset, and no font is asked to shrink. v5.4.1's step to 9px is gone.
 - **A tag's release page carries its notes on first publish.** The workflow reads the tag's section from this README when it creates the release, and only falls back to GitHub's generated commit list when the tag has none — v5.4.0's page had to be patched by hand because the workflow had nothing to publish.

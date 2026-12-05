@@ -864,28 +864,36 @@ public static class FocusWidgetLayout
     /// <summary>Centre of the quiet chip.</summary>
     public const double QuietRowY = 124;
 
-    /// <summary>Width of the column beside the ring: the ends-at line and every
-    /// chip lay out inside it, so they share one edge at both card widths the
-    /// panel draws (a full-width card and a two-column one).</summary>
+    /// <summary>Width of the column beside the ring: the ends-at line and the
+    /// running chips lay out inside it, so they share one edge at both card
+    /// widths the panel draws (a full-width card and a two-column one).</summary>
     public static double RingColumnWidth(double cardWidth) =>
         Math.Max(0, cardWidth - RingLeft * 2 - RingDiameter - RingGutter);
 
+    /// <summary>The narrowest card the panel lays out in two columns: the ring,
+    /// its gutters and the widest running chip's column, so the chips never
+    /// spill into the ring at the smallest two-column layout.</summary>
+    public const double MinimumCardWidth = 218;
+
+    /// <summary>Gap between the running card's chips when they share a row.</summary>
+    public const int ChipGap = 6;
+
     /// <summary>Whether the running card's chips fit one row in the ring's
-    /// column. The caller measures each label at the chip text size; the model
-    /// only decides, so the narrow case is testable without a Skia surface.</summary>
+    /// column. The caller passes each label's measured width plus its padding;
+    /// the model only decides, so the narrow case needs no Skia surface.</summary>
     public static bool ChipsFitOneRow(double columnWidth, double firstWidth, double secondWidth) =>
-        firstWidth + secondWidth + 6 <= columnWidth;
+        firstWidth + secondWidth + ChipGap <= columnWidth;
 
     /// <summary>Centre of the first chip when the running card's pair stacks:
     /// under the transport discs, one chip per row.</summary>
     public const double StackedChipOneY = 90;
 
     /// <summary>Centre of the second chip when the pair stacks.</summary>
-    public const double StackedChipTwoY = 118;
+    public const double StackedChipTwoY = 120;
 
     /// <summary>Centre of quiet when the pair stacks. It moves down to make
-    /// room, and all three stay above the card's bottom padding.</summary>
-    public const double StackedQuietY = 146;
+    /// room, and all three keep a 2px gap and the card's bottom padding.</summary>
+    public const double StackedQuietY = 150;
 
     /// <summary>Centers a row of pill-shaped focus controls without exceeding
     /// the card width. The caller supplies each control's measured width.</summary>

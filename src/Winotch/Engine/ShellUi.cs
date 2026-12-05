@@ -8,6 +8,10 @@ namespace Winotch.Engine;
 /// accent or Windows appearance changes.</summary>
 public static class ShellUi
 {
+    /// <summary>A chip's horizontal padding: a label plus this on each side is
+    /// the pill, so every chip the shell draws measures from one number.</summary>
+    public const float ChipPadding = 24;
+
     private static ShellTheme _theme = ShellTheme.Dark;
 
     /// <summary>The palette used for the current render. The host (overlay

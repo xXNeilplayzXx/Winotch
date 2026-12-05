@@ -144,10 +144,23 @@ public class PanelLayoutTests
         Assert.Equal(oneRow, FocusWidgetLayout.ChipsFitOneRow(columnWidth, first, second));
 
     [Fact]
+    public void FocusRunningChips_FitTheNarrowestTwoColumnCard()
+    {
+        // The narrowest card the panel lays out in two columns holds the widest
+        // running chip (auto-break measures 79.5 at the 11px label size), so
+        // the release never depends on a wider window.
+        var column = FocusWidgetLayout.RingColumnWidth(FocusWidgetLayout.MinimumCardWidth);
+        Assert.True(column > 0);
+        Assert.True(FocusWidgetLayout.ChipsFitOneRow(column, 79.5, 0),
+            "The narrowest two-column card must hold the widest chip.");
+    }
+
+    [Fact]
     public void FocusStackedChips_StayClearOfTheDiscsAndTheCardsPad()
     {
-        // The stacked pair never overlaps the transport discs above it or the
-        // card's border below, and quiet keeps the same clearance.
+        // The stack's first row clears the transport discs above it and its
+        // last row keeps clear of the card's bottom padding: assert the top
+        // edge (not the bottom) and the bottom padding separately.
         var discBottom = FocusWidgetLayout.DiscRowY + FocusWidgetLayout.DiscDiameter / 2;
         Assert.All(
             new[]
@@ -155,7 +168,12 @@ public class PanelLayoutTests
                 FocusWidgetLayout.StackedChipOneY, FocusWidgetLayout.StackedChipTwoY,
                 FocusWidgetLayout.StackedQuietY,
             },
-            cy => Assert.InRange(cy + 14, discBottom + 4, FocusWidgetLayout.CardHeight - 8));
+            cy =>
+            {
+                Assert.True(cy - 14 >= discBottom + 4, "The stack must clear the discs.");
+                Assert.True(cy + 14 <= FocusWidgetLayout.CardHeight - 8,
+                    "The stack must clear the card's bottom padding.");
+            });
     }
 
     [Fact]
